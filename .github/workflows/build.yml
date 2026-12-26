@@ -57,6 +57,15 @@ jobs:
           & "dist/NES-Dev-Station.exe" selftest "$env:RUNNER_TEMP/out"
           Get-Content "$env:RUNNER_TEMP/out/selftest.txt"
 
+      - name: Build Windows installer (Inno Setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe" }
+          & $iscc installer\NES-Dev-Station.iss
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
