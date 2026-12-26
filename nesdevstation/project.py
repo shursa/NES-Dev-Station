@@ -36,6 +36,9 @@ SCREEN_ROWS = 30
 SCREEN_PAL_ROWS = 15
 SCREEN_PAL_COLS = 16
 MAX_TILES = 256
+MAX_METATILES = 256
+META_COLS = SCREEN_COLS // 2      # экран 16x15 метатайлов 16x16 пикселей
+META_ROWS = SCREEN_ROWS // 2
 
 DEFAULT_BG_PALETTES = [
     [0x02, 0x16, 0x2A, 0x30],
@@ -111,6 +114,38 @@ def _tiles_to_json(tiles: list[bytes]) -> dict:
 
 
 @dataclass
+class Metatile:
+    """Блок 16x16 пикселей: 4 фоновых тайла 2x2 (TL, TR, BL, BR) + номер палитры 0..3."""
+    tiles: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    palette: int = 0
+
+
+def _metatiles_from_json(data: dict) -> list[Metatile]:
+    raw = data.get("metatiles") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        raise ProjectError("gfx/metatiles.json: нет списка 'metatiles'")
+    if len(raw) > MAX_METATILES:
+        raise ProjectError(f"gfx/metatiles.json: {len(raw)} метатайлов, а максимум {MAX_METATILES}")
+    out: list[Metatile] = []
+    for i, item in enumerate(raw):
+        try:
+            if isinstance(item, dict):
+                tiles = [int(t) & 0xFF for t in item.get("tiles", [])]
+                pal = int(item.get("palette", 0)) & 0x03
+            else:
+                tiles = [int(t) & 0xFF for t in list(item)[:4]]
+                pal = int(item[4]) & 0x03 if len(item) > 4 else 0
+        except (TypeError, ValueError):
+            raise ProjectError(f"gfx/metatiles.json: метатайл {i} — не число") from None
+        out.append(Metatile(tiles=(tiles + [0, 0, 0, 0])[:4], palette=pal))
+    return out
+
+
+def _metatiles_to_json(metatiles: list[Metatile]) -> dict:
+    return {"metatiles": [{"tiles": list(m.tiles), "palette": int(m.palette)} for m in metatiles]}
+
+
+@dataclass
 class Project:
     root: Path
     name: str = "game"
@@ -122,19 +157,69 @@ class Project:
     sprites: list[bytes] = field(default_factory=list)        # спрайтовые тайлы
     screen_tiles: list[list[int]] = field(default_factory=lambda: _blank_grid(SCREEN_ROWS, SCREEN_COLS))
     screen_palettes: list[list[int]] = field(default_factory=lambda: _blank_grid(SCREEN_PAL_ROWS, SCREEN_PAL_COLS))
+    metatiles: list[Metatile] = field(default_factory=list)
+    map_meta: list[list[int]] = field(default_factory=lambda: _blank_grid(META_ROWS, META_COLS))
     sources: list[str] = field(default_factory=lambda: ["src/main.s"])
+
+    # ------------------------------------------------------------- метатайлы
+    def apply_meta_map(self) -> None:
+        """Пересобирает экран (screen_tiles/screen_palettes) из карты метатайлов."""
+        if not self.metatiles:
+            return
+        for mr in range(META_ROWS):
+            for mc in range(META_COLS):
+                idx = self.map_meta[mr][mc]
+                mt = self.metatiles[idx] if 0 <= idx < len(self.metatiles) else Metatile()
+                r0, c0 = mr * 2, mc * 2
+                self.screen_tiles[r0][c0], self.screen_tiles[r0][c0 + 1] = mt.tiles[0], mt.tiles[1]
+                self.screen_tiles[r0 + 1][c0], self.screen_tiles[r0 + 1][c0 + 1] = mt.tiles[2], mt.tiles[3]
+                self.screen_palettes[mr][mc] = mt.palette
+
+    def derive_metas(self) -> bool:
+        """Раскладывает текущий экран на метатайлы 2x2 с дедупликацией.
+
+        Возвращает False, если уникальных блоков больше 256 (тогда карта не создаётся).
+        """
+        index: dict[tuple, int] = {}
+        metas: list[Metatile] = []
+        grid = _blank_grid(META_ROWS, META_COLS)
+        for mr in range(META_ROWS):
+            for mc in range(META_COLS):
+                r0, c0 = mr * 2, mc * 2
+                tiles = [
+                    self.screen_tiles[r0][c0], self.screen_tiles[r0][c0 + 1],
+                    self.screen_tiles[r0 + 1][c0], self.screen_tiles[r0 + 1][c0 + 1],
+                ]
+                pal = int(self.screen_palettes[mr][mc]) & 0x03
+                key = (tuple(tiles), pal)
+                if key not in index:
+                    if len(metas) >= MAX_METATILES:
+                        return False
+                    index[key] = len(metas)
+                    metas.append(Metatile(tiles=tiles, palette=pal))
+                grid[mr][mc] = index[key]
+        self.metatiles = metas
+        self.map_meta = grid
+        return True
 
     # ------------------------------------------------------------------ файлы
     def save(self) -> None:
         root = Path(self.root)
         root.mkdir(parents=True, exist_ok=True)
+        if self.metatiles:
+            self.apply_meta_map()
+        else:
+            self.derive_metas()
+        files = {"tiles": "gfx/tiles.json", "sprites": "gfx/sprites.json", "screen": "gfx/screen.json"}
+        if self.metatiles:
+            files.update({"metatiles": "gfx/metatiles.json", "map": "gfx/map.json"})
         _write_json(root / "project.json", {
             "format": PROJECT_FORMAT,
             "name": self.name,
             "title": self.title,
             "mirroring": self.mirroring,
             "palette": {"bg": self.palette_bg, "spr": self.palette_spr},
-            "files": {"tiles": "gfx/tiles.json", "sprites": "gfx/sprites.json", "screen": "gfx/screen.json"},
+            "files": files,
             "sources": list(self.sources),
         })
         _write_json(root / "gfx" / "tiles.json", _tiles_to_json(self.tiles))
@@ -143,6 +228,11 @@ class Project:
             "tiles": self.screen_tiles,
             "palettes": self.screen_palettes,
         })
+        if self.metatiles:
+            _write_json(root / "gfx" / "metatiles.json", _metatiles_to_json(self.metatiles))
+            _write_json(root / "gfx" / "map.json", {
+                "cols": META_COLS, "rows": META_ROWS, "metatiles": self.map_meta,
+            })
 
     @classmethod
     def load(cls, root) -> "Project":
@@ -171,6 +261,17 @@ class Project:
         screen = _read_json(root / files.get("screen", "gfx/screen.json"))
         proj.screen_tiles = _as_rect(screen.get("tiles", []), SCREEN_ROWS, SCREEN_COLS, 0, 0xFF, "экран: tiles")
         proj.screen_palettes = _as_rect(screen.get("palettes", []), SCREEN_PAL_ROWS, SCREEN_PAL_COLS, 0, 0x03, "экран: palettes")
+        meta_path = root / files.get("metatiles", "gfx/metatiles.json")
+        map_path = root / files.get("map", "gfx/map.json")
+        if meta_path.is_file() and map_path.is_file():
+            proj.metatiles = _metatiles_from_json(_read_json(meta_path))
+            mdata = _read_json(map_path)
+            if not isinstance(mdata, dict):
+                raise ProjectError("gfx/map.json: ожидается объект")
+            proj.map_meta = _as_rect(mdata.get("metatiles", []), META_ROWS, META_COLS, 0, 0xFF, "карта метатайлов")
+            proj.apply_meta_map()
+        else:
+            proj.derive_metas()          # старый проект без карты: раскладываем экран на метатайлы
         return proj
 
     # ---------------------------------------------------------------- ассеты
@@ -309,6 +410,7 @@ def make_starter_project(title: str = "My Game", name: str = "mygame", root=".")
         screen_tiles=screen,
         screen_palettes=palettes,
     )
+    proj.derive_metas()                  # карта метатайлов 16x15 для редактора экрана
     return proj
 
 

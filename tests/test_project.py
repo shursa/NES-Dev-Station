@@ -105,6 +105,52 @@ class TestProjectFormat(unittest.TestCase):
             self.assertIn(0x16, frame)                           # кирпичи перекрашены
             self.assertIn(0x2A, frame)                           # смайлик перекрашен
 
+    def test_metatiles_map_roundtrip(self):
+        """Карта метатайлов 16x15 сохраняется, меняет экран и ROM."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "demo"
+            proj = create_starter_project(root, title="Demo", name="demo")
+            self.assertTrue((root / "gfx" / "metatiles.json").is_file())
+            self.assertTrue((root / "gfx" / "map.json").is_file())
+            self.assertEqual(len(proj.metatiles), 48)
+            self.assertEqual(len(proj.map_meta), 15)
+            self.assertEqual(len(proj.map_meta[0]), 16)
+            before = build_project(root, preview=False).rom
+
+            loaded = Project.load(root)
+            mr, mc = 2, 5
+            other = next(i for i in range(len(loaded.metatiles)) if i != loaded.map_meta[mr][mc])
+            loaded.map_meta[mr][mc] = other
+            loaded.apply_meta_map()
+            mt = loaded.metatiles[other]
+            self.assertEqual(loaded.screen_tiles[mr * 2][mc * 2], mt.tiles[0])
+            self.assertEqual(loaded.screen_tiles[mr * 2 + 1][mc * 2 + 1], mt.tiles[3])
+            self.assertEqual(loaded.screen_palettes[mr][mc], mt.palette)
+            loaded.save()
+
+            again = Project.load(root)
+            self.assertEqual(again.map_meta[mr][mc], other)
+            self.assertEqual(again.screen_tiles, loaded.screen_tiles)
+            after = build_project(root, preview=False).rom
+            self.assertNotEqual(before, after)
+
+    def test_old_project_without_map_gets_metatiles(self):
+        """Старый проект без map.json/metatiles.json сам раскладывает экран на метатайлы."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "demo"
+            proj = create_starter_project(root, title="Demo", name="demo")
+            (root / "gfx" / "metatiles.json").unlink()
+            (root / "gfx" / "map.json").unlink()
+            meta = json.loads((root / "project.json").read_text(encoding="utf-8"))
+            meta["files"].pop("metatiles", None)
+            meta["files"].pop("map", None)
+            (root / "project.json").write_text(json.dumps(meta), encoding="utf-8")
+            old = Project.load(root)
+            self.assertEqual(len(old.metatiles), 48)
+            self.assertEqual(old.screen_tiles, proj.screen_tiles)
+            old.apply_meta_map()
+            self.assertEqual(old.screen_tiles, proj.screen_tiles)
+
     def test_errors(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

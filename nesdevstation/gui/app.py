@@ -16,6 +16,7 @@ from ..emulator.nes import (
 from ..png import encode_png
 from ..project import Project, ProjectError, build_project, create_starter_project, safe_name
 from .palette_editor import PaletteEditor
+from .screen_editor import ScreenEditor
 from .sprite_editor import SpriteEditor
 
 APP_TITLE = "NES-Dev-Station — конструктор игр для NES"
@@ -128,6 +129,9 @@ class App(tk.Tk):
         self.tab_palette = PaletteEditor(self.notebook, self)
         self.notebook.add(self.tab_palette, text="  Палитры  ")
 
+        self.tab_screen = ScreenEditor(self.notebook, self)
+        self.notebook.add(self.tab_screen, text="  Экран  ")
+
         # ---- превью ----
         self.tab_preview = ttk.Frame(self.notebook, padding=10)
         self.notebook.add(self.tab_preview, text="  Превью  ")
@@ -232,6 +236,7 @@ class App(tk.Tk):
         if self.project is None:
             return
         self.tab_sprite.refresh_palette()
+        self.tab_screen.refresh_colors()
         self.mark_dirty()
 
     def _confirm_discard(self) -> bool:
@@ -280,6 +285,7 @@ class App(tk.Tk):
         self.welcome.place_forget()
         self.tab_sprite.set_project(project)
         self.tab_palette.set_project(project)
+        self.tab_screen.set_project(project)
         self._clear_preview()
         self._set_project_buttons(True)
         self._update_title()

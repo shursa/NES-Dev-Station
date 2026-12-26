@@ -56,6 +56,7 @@ def main(argv=None) -> int:
         "--hidden-import", "nesdevstation.gui.app",
         "--hidden-import", "nesdevstation.gui.sprite_editor",
         "--hidden-import", "nesdevstation.gui.palette_editor",
+        "--hidden-import", "nesdevstation.gui.screen_editor",
         "--exclude-module", "unittest",
         "--distpath", str(dist), "--workpath", str(work), "--specpath", str(work),
         str(ROOT / "launcher.py"),

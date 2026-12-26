@@ -179,6 +179,58 @@ class TestGuiSmoke(unittest.TestCase):
             app.do_stop()
             app.destroy()
 
+    def test_screen_editor(self):
+        from nesdevstation.gui.screen_editor import CELL
+
+        app_mod = self.app_mod
+        app = app_mod.App()
+        app.withdraw()
+        try:
+            self.assertTrue(app.open_project(self.root_dir))
+            se = app.tab_screen
+            self.assertEqual(len(app.project.metatiles), 48)
+            self.assertEqual(len(se._thumb_items), 48)
+            self.assertIsNotNone(se._screen_photo)
+
+            # кисть — метатайл с кирпичами (палитра 1, есть ненулевые тайлы)
+            brick = next(i for i, m in enumerate(app.project.metatiles)
+                         if m.palette == 1 and m.tiles[0] != 0)
+            se.meta_index = brick
+            mc, mr = 5, 2
+
+            class Ev:
+                x = mc * CELL + 4
+                y = mr * CELL + 4
+
+            se._paint(Ev(), erase=False)
+            self.assertEqual(app.project.map_meta[mr][mc], brick)
+            self.assertEqual(app.project.screen_tiles[mr * 2][mc * 2], app.project.metatiles[brick].tiles[0])
+            self.assertEqual(app.project.screen_palettes[mr][mc], 1)
+            self.assertTrue(app.dirty)
+
+            # правый клик — стереть (пустой метатайл из тайла 0)
+            se._paint(Ev(), erase=True)
+            for dr in (0, 1):
+                for dc in (0, 1):
+                    self.assertEqual(app.project.screen_tiles[mr * 2 + dr][mc * 2 + dc], 0)
+
+            # сохранение и сборка: карта и экран на диске и в ROM
+            app.do_build()
+            self.assertEqual(self.calls, [])
+            loaded = Project.load(self.root_dir)
+            self.assertEqual(loaded.map_meta[mr][mc], app.project.map_meta[mr][mc])
+            self.assertEqual(loaded.screen_tiles, app.project.screen_tiles)
+
+            # смена палитры перекрашивает и экран
+            pe = app.tab_palette
+            pe._select("bg", 0, 1)
+            pe._apply_color(0x16)
+            self.assertIsNotNone(se._screen_photo)
+            self.assertEqual(self.calls, [])
+        finally:
+            app.do_stop()
+            app.destroy()
+
     def test_welcome_without_project(self):
         app = self.app_mod.App()
         app.update()
