@@ -83,7 +83,29 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-          merge-multiple: true
+      - name: Rename binaries per-OS
+        shell: bash
+        run: |
+          cd artifacts
+          for d in */; do
+            d="${d%/}"
+            case "$d" in
+              *windows*) os=windows ;;
+              *macos*)   os=macos ;;
+              *linux*)   os=linux ;;
+              *)         os="$d" ;;
+            esac
+            for f in "$d"/*; do
+              base=$(basename "$f")
+              case "$base" in
+                *Setup.exe) mv "$f" "$base" ;;
+                *.exe)      mv "$f" "NES-Dev-Station-$os.exe" ;;
+                *)          mv "$f" "NES-Dev-Station-$os" ;;
+              esac
+            done
+            rmdir "$d"
+          done
+          ls -la
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
