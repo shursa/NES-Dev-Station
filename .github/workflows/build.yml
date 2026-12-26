@@ -67,6 +67,14 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe" }
           & $iscc installer\NES-Dev-Station.iss
 
+      - name: Pack macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cd dist
+          zip -r -y NES-Dev-Station-macos.zip NES-Dev-Station.app
+          rm -rf NES-Dev-Station.app
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -84,30 +92,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Rename binaries per-OS
+
+      - name: Collect release files
         shell: bash
         run: |
-          cd artifacts
-          for d in */; do
-            d="${d%/}"
-            case "$d" in
-              *windows*) os=windows ;;
-              *macos*)   os=macos ;;
-              *ubuntu*)  os=linux ;;
-              *)         os="$d" ;;
-            esac
-            for f in "$d"/*; do
-              base=$(basename "$f")
-              case "$base" in
-                *Setup.exe) mv "$f" "$base" ;;
-                *.exe)      mv "$f" "NES-Dev-Station-$os.exe" ;;
-                *)          mv "$f" "NES-Dev-Station-$os" ;;
-              esac
-            done
-            rmdir "$d"
-          done
-          ls -la
+          mkdir -p release
+          cp artifacts/NES-Dev-Station-windows-latest/NES-Dev-Station-Setup.exe release/
+          cp artifacts/NES-Dev-Station-windows-latest/NES-Dev-Station.exe release/NES-Dev-Station-windows.exe
+          cp artifacts/NES-Dev-Station-macos-latest/NES-Dev-Station-macos.zip release/
+          cp artifacts/NES-Dev-Station-ubuntu-latest/NES-Dev-Station release/NES-Dev-Station-linux
+          chmod +x release/NES-Dev-Station-linux
+          ls -la release
+
       - uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*
+          files: release/*
           generate_release_notes: true

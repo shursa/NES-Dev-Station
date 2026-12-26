@@ -1,68 +1,53 @@
 # NES-Dev-Station
 
-Конструктор, в котором можно нарисовать спрайты и собрать из них игру для настоящей
-NES. Своя сборка ROM, встроенный эмулятор для превью и экспорт в `.nes` — без Python
-и вообще без установки: скачал, запустил, собрал.
+Конструктор игр для NES (Nintendo Entertainment System). Рисуешь спрайты мышкой,
+жмёшь «Играть» — получаешь ROM-файл `.nes`, который запускается в эмуляторе и на
+настоящей приставке.
 
-[![GitHub release](https://img.shields.io/github/v/release/shursa/NES-Dev-Station)](https://github.com/shursa/NES-Dev-Station/releases/latest)
-[![License](https://img.shields.io/github/license/shursa/NES-Dev-Station)](LICENSE)
-[![Build](https://img.shields.io/github/actions/workflow/status/shursa/NES-Dev-Station/build.yml)](https://github.com/shursa/NES-Dev-Station/actions)
+Проект вырос из желания сделать ремейк Super Mario Bros. и обойтись без
+ассемблера: движок, сборщик ROM и эмулятор для превью уже внутри.
 
-![NES-Dev-Station](docs/screenshot.png)
-
-## Что умеет
-
-- рисовать тайлы и спрайты 8×8 — две таблицы по 256 тайлов;
-- собирать ROM в один клик: iNES, mapper 0, 32 КБ PRG + CHR-RAM — как у оригинального SMB;
-- смотреть, что получилось, во встроенном мини-эмуляторе, прямо в окне, с клавиатуры;
-- выгружать готовый `.nes` для Mesen, FCEUX или реальной консоли.
+![Скриншот](docs/screenshot.png)
 
 ## Скачать
 
-Готовые сборки — на странице [Releases](https://github.com/shursa/NES-Dev-Station/releases/latest):
+Сборки лежат в [Releases](https://github.com/shursa/NES-Dev-Station/releases/latest):
 
-- **Windows** — `NES-Dev-Station-Setup.exe` (установщик) или портативный `NES-Dev-Station.exe`;
-- **macOS** — `NES-Dev-Station-macos`;
-- **Linux** — `NES-Dev-Station-linux`.
+- **Windows** — `NES-Dev-Station-Setup.exe` (установщик) или `NES-Dev-Station-windows.exe` (портативный, без установки);
+- **macOS** — `NES-Dev-Station-macos.zip` (распаковать и открыть `NES-Dev-Station.app`);
+- **Linux** — `NES-Dev-Station-linux` (`chmod +x` и запустить).
 
-EXE не подписан, поэтому Windows SmartScreen может спросить подтверждение при первом
-запуске — это нормально, жми «Выполнить в любом случае».
+Python ставить не нужно — всё упаковано в один файл. Сборки без подписи, поэтому
+Windows SmartScreen или Gatekeeper при первом запуске могут спросить подтверждение.
 
-## С чего начать
+## Что умеет
 
-1. Открой приложение и нажми **«Пример Hello (в один клик)»** или **«Создать новый проект»**.
-2. Во вкладке **«Спрайты»** перекрась смайлик: левая кнопка мыши — рисовать, правая — стереть.
-3. Нажми **«Играть»** (F6) — проект сам сохранится, ROM соберётся и запустится превью.
-4. **«Экспорт .nes…»** — сохрани ROM и открой его в эмуляторе или залей на картридж.
+- редактор тайлов и спрайтов 8×8;
+- сборка ROM в один клик (iNES, mapper 0, NROM-256 — 32 КБ PRG + CHR-RAM);
+- встроенный эмулятор: можно сразу поиграть в своё творение с клавиатуры;
+- экспорт `.nes` для Mesen, FCEUX, картриджа или реальной консоли.
 
-## Зачем это
+## Как начать
 
-Хочу сделать ремейк Super Mario Bros., а заодно — простой движок, где человек без опыта
-соберёт свою игру под NES, не вникая в ассемблер и железо. Ограничения консоли движок
-учитывает сам: 2 КБ оперативки, 256 тайлов на таблицу, 64 спрайта, четыре палитры —
-ошибиться и сломать ROM сложно.
+1. Запусти приложение и выбери «Пример Hello» или «Новый проект».
+2. Во вкладке «Спрайты» порисуй тайлы (ЛКМ — рисовать, ПКМ — стирать).
+3. Нажми «Играть» (F6) — проект сохранится, ROM соберётся и запустится.
+4. «Экспорт .nes…» — получить готовый файл.
 
-## Разработка
+## Для разработчиков
 
-Чистый Python 3.10+ без внешних зависимостей + ядро на 6502-ассемблере.
-
-```bash
-python -m nesdevstation                    # открыть конструктор
-python -m nesdevstation build examples/hello   # собрать пример в ROM
-python -m unittest discover -s tests -t .      # 72 теста
-```
-
-Сборка исполняемых файлов и релиза автоматизирована (`.github/workflows/build.yml`),
-локально:
+Нужен только Python 3.10+ (стандартная библиотека, без зависимостей):
 
 ```bash
-python -m pip install pyinstaller
-python tools/build_exe.py                  # dist/NES-Dev-Station.exe
+python -m nesdevstation                        # запустить конструктор
+python -m nesdevstation build examples/hello   # собрать пример в hello.nes
+python -m unittest discover -s tests -t .      # тесты
 ```
 
-Как устроено внутри — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
-что дальше по плану — в [docs/ROADMAP.md](docs/ROADMAP.md).
+Собрать EXE (PyInstaller): `python tools/build_exe.py`.
+
+Архитектура — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), планы — в [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Лицензия
 
-[MIT](LICENSE)
+MIT — делай что хочешь, [LICENSE](LICENSE).
