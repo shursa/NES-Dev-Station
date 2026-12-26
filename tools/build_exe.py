@@ -25,6 +25,14 @@ IS_MACOS = sys.platform == "darwin"
 
 
 def main(argv=None) -> int:
+    # GitHub-раннеры (и старые консоли) могут быть в cp1252 — иначе крашится print с кириллицей.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
     ap = argparse.ArgumentParser(description="Сборка исполняемого файла NES-Dev-Station")
     ap.add_argument("--name", default="NES-Dev-Station", help="имя исполняемого файла")
     ap.add_argument("--onedir", action="store_true", help="папка с exe вместо одного файла (стартует быстрее)")
