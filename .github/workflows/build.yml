@@ -1,0 +1,81 @@
+name: Build executables
+
+# Собирает исполняемый файл под Windows / macOS / Linux и (по тегу v*) публикует релиз.
+# Запуск вручную: вкладка Actions -> Run workflow. Автоматически: git push --tags "v*".
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Tk (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk tcl tk
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Check tkinter
+        run: python -c "import tkinter; print('tk', tkinter.TkVersion)"
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -t .
+
+      - name: Build executable
+        run: python tools/build_exe.py
+
+      - name: Smoke test (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          chmod +x dist/NES-Dev-Station
+          ./dist/NES-Dev-Station selftest "$RUNNER_TEMP/out"
+          cat "$RUNNER_TEMP/out/selftest.txt"
+
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "dist/NES-Dev-Station.exe" selftest "$env:RUNNER_TEMP/out"
+          Get-Content "$env:RUNNER_TEMP/out/selftest.txt"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NES-Dev-Station-${{ matrix.os }}
+          path: dist/NES-Dev-Station*
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

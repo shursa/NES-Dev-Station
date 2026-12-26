@@ -1,0 +1,68 @@
+{
+ "format": 1,
+ "name": "hello",
+ "title": "Hello NES",
+ "mirroring": "vertical",
+ "palette": {
+  "bg": [
+   [
+    2,
+    22,
+    42,
+    48
+   ],
+   [
+    15,
+    39,
+    15,
+    48
+   ],
+   [
+    15,
+    17,
+    33,
+    48
+   ],
+   [
+    15,
+    26,
+    42,
+    48
+   ]
+  ],
+  "spr": [
+   [
+    2,
+    40,
+    15,
+    48
+   ],
+   [
+    15,
+    22,
+    48,
+    40
+   ],
+   [
+    15,
+    42,
+    48,
+    40
+   ],
+   [
+    15,
+    33,
+    48,
+    40
+   ]
+  ]
+ },
+ "files": {
+  "tiles": "gfx/tiles.json",
+  "sprites": "gfx/sprites.json",
+  "screen": "gfx/screen.json"
+ },
+ "sources": [
+  "src/main.s"
+ ]
+}

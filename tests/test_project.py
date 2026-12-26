@@ -1,0 +1,123 @@
+"""Тесты формата проекта, шаблона и самопроверки."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from nesdevstation.assets import pixels_to_tile, tile_pixels
+from nesdevstation.emulator.nes import NES
+from nesdevstation.project import (
+    Project, ProjectError, build_project, create_starter_project, make_starter_project, safe_name,
+)
+
+
+class TestTilePixels(unittest.TestCase):
+    def test_roundtrip(self):
+        pix = [[(r + c) % 4 for c in range(8)] for r in range(8)]
+        data = pixels_to_tile(pix)
+        self.assertEqual(len(data), 16)
+        self.assertEqual(tile_pixels(data), pix)
+
+    def test_bad_shape(self):
+        with self.assertRaises(ValueError):
+            pixels_to_tile([[0] * 7] * 8)
+
+
+class TestProjectFormat(unittest.TestCase):
+    def test_starter_save_load_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "demo"
+            created = create_starter_project(root, title="Демо", name="demo")
+            for rel in ("project.json", "gfx/tiles.json", "gfx/sprites.json", "gfx/screen.json", "src/main.s"):
+                self.assertTrue((root / rel).is_file(), rel)
+            loaded = Project.load(root)
+            self.assertEqual(loaded.title, "Демо")
+            self.assertEqual(loaded.name, "demo")
+            self.assertEqual(loaded.tiles, created.tiles)
+            self.assertEqual(loaded.sprites, created.sprites)
+            self.assertEqual(loaded.screen_tiles, created.screen_tiles)
+            self.assertEqual(loaded.screen_palettes, created.screen_palettes)
+            self.assertEqual(loaded.palette_bg, created.palette_bg)
+            self.assertEqual(loaded.palette_spr, created.palette_spr)
+            # тайлов и спрайтов немного, таблицы шаблонов дополняются нулями до 4 КБ
+            assets = loaded.to_assets()
+            self.assertEqual(len(assets.bg_chr), 4096)
+            self.assertEqual(len(assets.spr_chr), 4096)
+            self.assertEqual(len(assets.palette), 32)
+            self.assertEqual(len(assets.nametable), 1024)
+
+    def test_json_is_human_readable(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "demo"
+            create_starter_project(root, title="Demo", name="demo")
+            meta = json.loads((root / "project.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["format"], 1)
+            self.assertEqual(meta["files"]["tiles"], "gfx/tiles.json")
+            tiles = json.loads((root / "gfx" / "tiles.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(tiles["tiles"][0]), 8)
+            self.assertEqual(set("".join(tiles["tiles"][0])), {"."})     # тайл 0 пустой
+            screen = json.loads((root / "gfx" / "screen.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(screen["tiles"]), 30)
+            self.assertEqual(len(screen["tiles"][0]), 32)
+            self.assertEqual(len(screen["palettes"]), 15)
+            self.assertEqual(len(screen["palettes"][0]), 16)
+
+    def test_edit_sprite_changes_rom(self):
+        """Меняем пиксели спрайта, сохраняем, собираем — в ROM меняется CHR-тайл."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "demo"
+            proj = create_starter_project(root, title="Demo", name="demo")
+            res1 = build_project(root, preview=False)
+            pix = [[0] * 8 for _ in range(8)]
+            pix[0] = [3] * 8
+            proj.sprites[0] = pixels_to_tile(pix)
+            proj.save()
+            res2 = build_project(root, preview=False)
+            self.assertNotEqual(res1.rom, res2.rom)
+            nes = NES(res2.rom)
+            nes.run_frames(12)
+            # верхняя строка тайла — 8 пикселей цвета 3: обе плоскости, байт 0 = $FF
+            self.assertEqual(list(nes.ppu.chr[0x1000:0x1008]), [0xFF, 0, 0, 0, 0, 0, 0, 0])
+            self.assertEqual(list(nes.ppu.chr[0x1008:0x1010]), [0xFF, 0, 0, 0, 0, 0, 0, 0])
+
+    def test_errors(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with self.assertRaises(ProjectError):
+                Project.load(root)                              # нет project.json
+            (root / "project.json").write_text("{не json", encoding="utf-8")
+            with self.assertRaises(ProjectError):
+                Project.load(root)
+            (root / "project.json").write_text(json.dumps({"name": "x", "files": {"tiles": "t.json", "sprites": "s.json", "screen": "sc.json"}}), encoding="utf-8")
+            (root / "t.json").write_text(json.dumps({"tiles": [["short"]]}), encoding="utf-8")
+            with self.assertRaises(ProjectError):
+                Project.load(root)
+
+    def test_too_many_tiles(self):
+        proj = make_starter_project()
+        proj.tiles = [bytes(16)] * 257
+        with self.assertRaises(ProjectError):
+            proj.to_assets()
+
+    def test_safe_name(self):
+        self.assertEqual(safe_name("Моя Игра 2!"), "moya_igra_2")
+        self.assertEqual(safe_name("Hello World"), "hello_world")
+        self.assertEqual(safe_name("???"), "game")
+
+
+class TestSelftest(unittest.TestCase):
+    def test_selftest_ok(self):
+        from nesdevstation.selftest import run_selftest
+        with tempfile.TemporaryDirectory() as td:
+            ok, report = run_selftest(td)
+            self.assertTrue(ok, report)
+            self.assertIn("RESULT: OK", report)
+            self.assertTrue((Path(td) / "selftest.txt").is_file())
+            self.assertTrue((Path(td) / "demo" / "build" / "selftest.nes").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
