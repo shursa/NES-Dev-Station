@@ -55,6 +55,7 @@ def main(argv=None) -> int:
         "--add-data", f"{ROOT / 'runtime'}{os.pathsep}runtime",
         "--hidden-import", "nesdevstation.gui.app",
         "--hidden-import", "nesdevstation.gui.sprite_editor",
+        "--hidden-import", "nesdevstation.gui.palette_editor",
         "--exclude-module", "unittest",
         "--distpath", str(dist), "--workpath", str(work), "--specpath", str(work),
         str(ROOT / "launcher.py"),

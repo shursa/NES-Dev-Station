@@ -83,6 +83,28 @@ class TestProjectFormat(unittest.TestCase):
             self.assertEqual(list(nes.ppu.chr[0x1000:0x1008]), [0xFF, 0, 0, 0, 0, 0, 0, 0])
             self.assertEqual(list(nes.ppu.chr[0x1008:0x1010]), [0xFF, 0, 0, 0, 0, 0, 0, 0])
 
+    def test_palette_edit_changes_rom(self):
+        """Правка палитр (фон и спрайты) сохраняется и попадает в ROM и на экран."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "demo"
+            proj = create_starter_project(root, title="Demo", name="demo")
+            res1 = build_project(root, preview=False)
+            # цвет 2 фоновой палитры 1 (кирпичи) и цвет 1 спрайтовой палитры 0 (смайлик)
+            proj.palette_bg[1][2] = 0x16
+            proj.palette_spr[0][1] = 0x2A
+            proj.save()
+            loaded = Project.load(root)
+            self.assertEqual(loaded.palette_bg[1][2], 0x16)
+            self.assertEqual(loaded.palette_spr[0][1], 0x2A)
+            res2 = build_project(root, preview=False)
+            self.assertNotEqual(res1.rom, res2.rom)
+            nes = NES(res2.rom)
+            frame = nes.run_frames(12, render_last=True)
+            self.assertEqual(nes.ppu.palette[4 + 2], 0x16)      # BG палитра 1, цвет 2
+            self.assertEqual(nes.ppu.palette[16 + 1], 0x2A)     # SPR палитра 0, цвет 1
+            self.assertIn(0x16, frame)                           # кирпичи перекрашены
+            self.assertIn(0x2A, frame)                           # смайлик перекрашен
+
     def test_errors(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

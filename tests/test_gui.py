@@ -115,6 +115,70 @@ class TestGuiSmoke(unittest.TestCase):
             app.do_stop()
             app.destroy()
 
+    def test_palette_editor(self):
+        from nesdevstation.palette import NES_PALETTE_HEX
+
+        app_mod = self.app_mod
+        app = app_mod.App()
+        app.withdraw()
+        try:
+            self.assertTrue(app.open_project(self.root_dir))
+            pe = app.tab_palette
+            ed = app.tab_sprite
+            self.assertEqual(pe.sel, ("bg", 0, 1))
+
+            # фон: цвет 2 палитры 1 (кирпичи) -> красный
+            pe._select("bg", 1, 2)
+            self.assertEqual(pe.sel, ("bg", 1, 2))
+            pe._apply_color(0x16)
+            self.assertEqual(app.project.palette_bg[1][2], 0x16)
+            self.assertTrue(app.dirty)
+            # цвет 2 палитры 0 -> зелёный; редактор фоновых тайлов должен перекраситься
+            pe._select("bg", 0, 2)
+            pe._apply_color(0x2A)
+            ed.ts_var.set("bg")
+            ed._on_tileset()
+            self.assertEqual(ed._colors()[2], "#" + NES_PALETTE_HEX[0x2A].lower())
+            self.assertEqual(ed.swatches[2].cget("bg"), "#" + NES_PALETTE_HEX[0x2A].lower())
+
+            # цвет 0 фона общий: меняется сразу во всех четырёх фоновых палитрах
+            pe._select("bg", 2, 0)
+            self.assertEqual(pe.sel, ("bg", 0, 0))
+            pe._apply_color(0x11)
+            self.assertEqual([p[0] for p in app.project.palette_bg], [0x11] * 4)
+
+            # цвет 0 спрайтов прозрачный — не выбирается; цвет 1 спрайтовой палитры 0 меняется
+            sel_before = pe.sel
+            pe._select("spr", 0, 0)
+            self.assertEqual(pe.sel, sel_before)
+            pe._select("spr", 0, 1)
+            pe._apply_color(0x2A)
+            self.assertEqual(app.project.palette_spr[0][1], 0x2A)
+            ed.ts_var.set("spr")
+            ed._on_tileset()
+            self.assertEqual(ed._colors()[1], "#" + NES_PALETTE_HEX[0x2A].lower())
+            self.assertEqual(ed.swatches[1].cget("bg"), "#" + NES_PALETTE_HEX[0x2A].lower())
+
+            # сборка сохраняет палитры и переносит их в PPU
+            app.do_build()
+            self.assertEqual(self.calls, [])
+            loaded = Project.load(self.root_dir)
+            self.assertEqual(loaded.palette_bg[1][2], 0x16)
+            self.assertEqual(loaded.palette_bg[0][2], 0x2A)
+            self.assertEqual(loaded.palette_bg[3][0], 0x11)
+            self.assertEqual(loaded.palette_spr[0][1], 0x2A)
+            nes = app_mod.NES(app.last_result.rom)
+            frame = nes.run_frames(12, render_last=True)
+            self.assertEqual(nes.ppu.palette[0], 0x11)
+            self.assertEqual(nes.ppu.palette[4 + 2], 0x16)
+            self.assertEqual(nes.ppu.palette[16 + 1], 0x2A)
+            self.assertIn(0x16, frame)
+            self.assertIn(0x2A, frame)
+            self.assertEqual(self.calls, [])
+        finally:
+            app.do_stop()
+            app.destroy()
+
     def test_welcome_without_project(self):
         app = self.app_mod.App()
         app.update()

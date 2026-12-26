@@ -114,7 +114,8 @@ class SpriteEditor(ttk.Frame):
             lbl.bind("<Button-1>", lambda e, col=c: self._pick_color(col))
             self.swatches.append(sw)
             self.swatch_labels.append(lbl)
-        ttk.Label(pal_col, text="Цвета берутся из палитры 0\nсоответствующего набора\n(менять палитру — позже).",
+        ttk.Label(pal_col, text="Цвета берутся из палитры 0\nсоответствующего набора.\n"
+                                "Менять цвета — во вкладке «Палитры».",
                   foreground="#555555").pack(anchor="w", pady=(10, 0))
 
         self.hint_var = tk.StringVar(value="")
@@ -143,6 +144,16 @@ class SpriteEditor(ttk.Frame):
         self._set_tools_enabled(True)
         self._ensure_not_empty()
         self._after_change(full=True)
+
+    def refresh_palette(self) -> None:
+        """Перерисовать цвета и миниатюры после правки палитры во вкладке «Палитры»."""
+        if self.project is None:
+            return
+        self._load_pixels()
+        self._update_swatches()
+        self._draw_canvas()
+        self._rebuild_list()
+        self._update_info()
 
     def _ensure_not_empty(self) -> None:
         tgt = self._target()

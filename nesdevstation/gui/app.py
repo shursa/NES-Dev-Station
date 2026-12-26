@@ -15,6 +15,7 @@ from ..emulator.nes import (
 )
 from ..png import encode_png
 from ..project import Project, ProjectError, build_project, create_starter_project, safe_name
+from .palette_editor import PaletteEditor
 from .sprite_editor import SpriteEditor
 
 APP_TITLE = "NES-Dev-Station — конструктор игр для NES"
@@ -124,6 +125,9 @@ class App(tk.Tk):
         self.tab_sprite = SpriteEditor(self.notebook, self)
         self.notebook.add(self.tab_sprite, text="  Спрайты  ")
 
+        self.tab_palette = PaletteEditor(self.notebook, self)
+        self.notebook.add(self.tab_palette, text="  Палитры  ")
+
         # ---- превью ----
         self.tab_preview = ttk.Frame(self.notebook, padding=10)
         self.notebook.add(self.tab_preview, text="  Превью  ")
@@ -223,6 +227,13 @@ class App(tk.Tk):
         self._update_title()
         self.set_status("Есть несохранённые изменения. «Собрать ROM» или «Играть» сохранят проект автоматически.")
 
+    def on_palette_changed(self) -> None:
+        """Палитра изменена во вкладке «Палитры» — обновляем цвета в редакторе спрайтов."""
+        if self.project is None:
+            return
+        self.tab_sprite.refresh_palette()
+        self.mark_dirty()
+
     def _confirm_discard(self) -> bool:
         if not self.dirty or self.project is None:
             return True
@@ -268,6 +279,7 @@ class App(tk.Tk):
         self.last_result = None
         self.welcome.place_forget()
         self.tab_sprite.set_project(project)
+        self.tab_palette.set_project(project)
         self._clear_preview()
         self._set_project_buttons(True)
         self._update_title()
