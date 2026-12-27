@@ -88,8 +88,13 @@ class ScreenEditor(ttk.Frame):
         self._screen_photo = None
         self._thumbs: list[tk.PhotoImage] = []
         self._thumb_items: list[int] = []
+        self._undo: list[tuple[int, list[list[int]], list[Metatile]]] = []
+        self._redo: list[tuple[int, list[list[int]], list[Metatile]]] = []
+        self._pressing = False
+        self._stroke_pushed = False
         self._build_ui()
         self._set_tools_enabled(False)
+        self._update_history_buttons()
 
     def _build_ui(self) -> None:
         top = ttk.Frame(self)
@@ -106,10 +111,12 @@ class ScreenEditor(ttk.Frame):
         self.canvas = tk.Canvas(left, width=SCREEN_W * ZOOM, height=SCREEN_H * ZOOM, bg="#101010",
                                 highlightthickness=1, highlightbackground="#9aa3b2", cursor="pencil")
         self.canvas.pack()
-        self.canvas.bind("<Button-1>", lambda e: self._paint(e, False))
-        self.canvas.bind("<B1-Motion>", lambda e: self._paint(e, False))
-        self.canvas.bind("<Button-3>", lambda e: self._paint(e, True))
-        self.canvas.bind("<B3-Motion>", lambda e: self._paint(e, True))
+        self.canvas.bind("<Button-1>", lambda e: self._press(e, False))
+        self.canvas.bind("<B1-Motion>", lambda e: self._drag(e, False))
+        self.canvas.bind("<ButtonRelease-1>", lambda e: self._release())
+        self.canvas.bind("<Button-3>", lambda e: self._press(e, True))
+        self.canvas.bind("<B3-Motion>", lambda e: self._drag(e, True))
+        self.canvas.bind("<ButtonRelease-3>", lambda e: self._release())
 
         right = ttk.Frame(body)
         right.pack(side="left", anchor="n", padx=(18, 0))
@@ -138,19 +145,76 @@ class ScreenEditor(ttk.Frame):
             b = ttk.Button(btns, text=text, command=cmd)
             b.pack(side="left", padx=(0, 4))
             self._tool_buttons.append(b)
+        hbtns = ttk.Frame(right)
+        hbtns.pack(anchor="w", pady=(4, 0))
+        self._undo_btn = ttk.Button(hbtns, text="↶ Отменить", command=self.undo)
+        self._undo_btn.pack(side="left", padx=(0, 4))
+        self._redo_btn = ttk.Button(hbtns, text="↷ Повторить", command=self.redo)
+        self._redo_btn.pack(side="left", padx=(0, 4))
+        self._clear_btn = ttk.Button(right, text="Очистить экран", command=self._clear_screen)
+        self._clear_btn.pack(anchor="w", pady=(4, 0))
         ttk.Label(right, text="Метатайл = 4 фоновых тайла 2×2 + палитра (0..3).\n"
-                              "Пустой метатайл можно нарисовать ПКМ — он создастся сам.",
+                              "Пустой метатайл можно нарисовать ПКМ — он создастся сам.\n"
+                              "Отмена и повтор — Ctrl+Z / Ctrl+Y.",
                   foreground="#555555", justify="left").pack(anchor="w", pady=(8, 0))
 
     def _set_tools_enabled(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
         for b in self._tool_buttons:
             b.configure(state=state)
+        self._clear_btn.configure(state=state)
+        self._update_history_buttons()
+
+    def _update_history_buttons(self) -> None:
+        if not hasattr(self, "_undo_btn"):
+            return
+        self._undo_btn.configure(state="normal" if self.project is not None and self._undo else "disabled")
+        self._redo_btn.configure(state="normal" if self.project is not None and self._redo else "disabled")
+
+    def _snapshot(self) -> tuple[int, list[list[int]], list[Metatile]]:
+        return (self.meta_index,
+                [list(row) for row in self.project.map_meta],
+                [Metatile(tiles=list(m.tiles), palette=m.palette) for m in self.project.metatiles])
+
+    def _record(self) -> None:
+        self._undo.append(self._snapshot())
+        if len(self._undo) > 60:
+            self._undo.pop(0)
+        self._redo.clear()
+        self._update_history_buttons()
+
+    def _restore(self, snap: tuple[int, list[list[int]], list[Metatile]]) -> None:
+        meta_index, map_meta, metatiles = snap
+        self.project.map_meta = [list(row) for row in map_meta]
+        self.project.metatiles = [Metatile(tiles=list(m.tiles), palette=m.palette) for m in metatiles]
+        self.meta_index = max(0, min(meta_index, max(0, len(self.project.metatiles) - 1)))
+        self.project.apply_meta_map()
+        self._render_all()
+        self._update_history_buttons()
+        self.app.mark_dirty()
+
+    def undo(self) -> bool:
+        if self.project is None or not self._undo:
+            return False
+        self._redo.append(self._snapshot())
+        self._restore(self._undo.pop())
+        return True
+
+    def redo(self) -> bool:
+        if self.project is None or not self._redo:
+            return False
+        self._undo.append(self._snapshot())
+        self._restore(self._redo.pop())
+        return True
 
     # ------------------------------------------------------------- данные
     def set_project(self, project) -> None:
         self.project = project
         self.meta_index = 0
+        self._undo.clear()
+        self._redo.clear()
+        self._pressing = False
+        self._stroke_pushed = False
         self._set_tools_enabled(True)
         if project.metatiles:
             project.apply_meta_map()
@@ -241,15 +305,28 @@ class ScreenEditor(ttk.Frame):
             self._mark_selection()
             self._update_info()
 
-    def _empty_index(self) -> tuple[int, bool]:
-        """Индекс пустого метатайла (весь из тайла 0); второй элемент — создан ли новый."""
+    def _find_empty(self) -> int | None:
+        """Индекс пустого метатайла (весь из тайла 0) или None."""
         for i, mt in enumerate(self.project.metatiles):
             if all(t == 0 for t in mt.tiles):
-                return i, False
-        if len(self.project.metatiles) >= MAX_METATILES:
-            return 0, False
-        self.project.metatiles.append(Metatile())
-        return len(self.project.metatiles) - 1, True
+                return i
+        return None
+
+    def _press(self, e, erase: bool) -> None:
+        if self.project is None:
+            return
+        self._pressing = True
+        self._stroke_pushed = False
+        self._paint(e, erase)
+
+    def _drag(self, e, erase: bool) -> None:
+        if self.project is None:
+            return
+        self._paint(e, erase)
+
+    def _release(self) -> None:
+        self._pressing = False
+        self._stroke_pushed = False
 
     def _paint(self, e, erase: bool) -> None:
         if self.project is None or not self.project.metatiles:
@@ -257,21 +334,52 @@ class ScreenEditor(ttk.Frame):
         mc, mr = int(e.x // CELL), int(e.y // CELL)
         if not (0 <= mc < META_COLS and 0 <= mr < META_ROWS):
             return
+        created = False
         if erase:
-            idx, created = self._empty_index()
+            idx = self._find_empty()
+            if idx is None:
+                if len(self.project.metatiles) >= MAX_METATILES:
+                    idx = 0
+                else:
+                    created = True
+                    idx = len(self.project.metatiles)
         else:
-            idx, created = self.meta_index, False
-        changed = False
-        if created:
-            changed = True
-        if self.project.map_meta[mr][mc] == idx and not created:
+            idx = self.meta_index
+        if not created and self.project.map_meta[mr][mc] == idx:
             return
+        if not self._stroke_pushed:
+            self._record()
+            self._stroke_pushed = True
+        if created:
+            self.project.metatiles.append(Metatile())
         self.project.map_meta[mr][mc] = idx
         self.project.apply_meta_map()
         self._render_screen()
         if created:
             self._rebuild_list()
             self._update_info()
+        self.app.mark_dirty()
+        if not self._pressing:
+            self._stroke_pushed = False
+
+    def _clear_screen(self) -> None:
+        if self.project is None or not self.project.metatiles:
+            return
+        if not any(v != 0 for row in self.project.map_meta for v in row):
+            return
+        self._record()
+        idx = self._find_empty()
+        if idx is None:
+            if len(self.project.metatiles) >= MAX_METATILES:
+                messagebox.showwarning("Лимит NES", "В карте не больше 256 метатайлов.", parent=self)
+                self._undo.pop()
+                self._update_history_buttons()
+                return
+            self.project.metatiles.append(Metatile())
+            idx = len(self.project.metatiles) - 1
+        self.project.map_meta = [[idx] * META_COLS for _ in range(META_ROWS)]
+        self.project.apply_meta_map()
+        self._render_all()
         self.app.mark_dirty()
 
     def _new_metatile(self) -> None:
@@ -283,6 +391,7 @@ class ScreenEditor(ttk.Frame):
         dlg = MetatileDialog(self, self.project, None)
         self.wait_window(dlg)
         if dlg.result is not None:
+            self._record()
             self.project.metatiles.append(dlg.result)
             self.meta_index = len(self.project.metatiles) - 1
             self._rebuild_list()
@@ -296,6 +405,7 @@ class ScreenEditor(ttk.Frame):
         dlg = MetatileDialog(self, self.project, self.project.metatiles[self.meta_index])
         self.wait_window(dlg)
         if dlg.result is not None:
+            self._record()
             self.project.metatiles[self.meta_index] = dlg.result
             self.project.apply_meta_map()
             self._rebuild_list()

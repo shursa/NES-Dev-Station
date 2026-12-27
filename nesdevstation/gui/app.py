@@ -197,6 +197,9 @@ class App(tk.Tk):
         self.bind("<Control-s>", lambda e: self.do_save())
         self.bind("<Control-o>", lambda e: self.choose_open())
         self.bind("<Control-n>", lambda e: self.new_project())
+        self.bind("<Control-z>", lambda e: self._history("undo"))
+        self.bind("<Control-y>", lambda e: self._history("redo"))
+        self.bind("<Control-Z>", lambda e: self._history("redo"))
         self.bind("<F5>", lambda e: self.do_build())
         self.bind("<F6>", lambda e: self.do_play())
         self.bind("<KeyPress>", self._on_key_down)
@@ -238,6 +241,20 @@ class App(tk.Tk):
         self.tab_sprite.refresh_palette()
         self.tab_screen.refresh_colors()
         self.mark_dirty()
+
+    def _history(self, action: str) -> str:
+        """Ctrl+Z / Ctrl+Y — отмена и повтор в текущей вкладке-редакторе."""
+        if self.project is None:
+            return "break"
+        current = str(self.notebook.select())
+        for tab, editor in ((self.tab_sprite, self.tab_sprite), (self.tab_screen, self.tab_screen)):
+            if current == str(tab):
+                if action == "undo":
+                    editor.undo()
+                else:
+                    editor.redo()
+                break
+        return "break"
 
     def _confirm_discard(self) -> bool:
         if not self.dirty or self.project is None:

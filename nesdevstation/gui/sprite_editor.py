@@ -34,13 +34,20 @@ class SpriteEditor(ttk.Frame):
         self.tileset = "spr"                      # "spr" — спрайты, "bg" — фон
         self.index = 0
         self.color = 1
+        self.tool = "pencil"                      # "pencil" | "fill" | "pipette"
         self.pixels = [[0] * 8 for _ in range(8)]
+        self._undo: list[tuple[str, int, list[bytes]]] = []
+        self._redo: list[tuple[str, int, list[bytes]]] = []
+        self._pressing = False
+        self._stroke_pushed = False
         self._thumbs: list[tk.PhotoImage] = []
         self._thumb_items: list[int] = []
         self._cell_items = [[0] * 8 for _ in range(8)]
         self._tool_buttons: list[tk.Widget] = []
         self._build_ui()
         self._set_tools_enabled(False)
+        self._update_tool_hint()
+        self._update_history_buttons()
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -59,6 +66,20 @@ class SpriteEditor(ttk.Frame):
             b = ttk.Button(top, text=text, command=cmd)
             b.pack(side="left", padx=2)
             self._tool_buttons.append(b)
+
+        tools = ttk.Frame(self)
+        tools.pack(fill="x", pady=(8, 0))
+        ttk.Label(tools, text="Инструмент:").pack(side="left")
+        self.tool_var = tk.StringVar(value="pencil")
+        for value, text in (("pencil", "Карандаш"), ("fill", "Заливка"), ("pipette", "Пипетка")):
+            ttk.Radiobutton(tools, text=text, value=value, variable=self.tool_var,
+                            style="Toolbutton", command=self._on_tool).pack(side="left", padx=(6, 0))
+        ttk.Separator(tools, orient="vertical").pack(side="left", fill="y", padx=10)
+        self._undo_btn = ttk.Button(tools, text="↶ Отменить", command=self.undo)
+        self._undo_btn.pack(side="left")
+        self._redo_btn = ttk.Button(tools, text="↷ Повторить", command=self.redo)
+        self._redo_btn.pack(side="left", padx=(4, 0))
+        ttk.Label(tools, text="  Ctrl+Z / Ctrl+Y", foreground="#555555").pack(side="left", padx=(8, 0))
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True, pady=(10, 0))
@@ -84,18 +105,21 @@ class SpriteEditor(ttk.Frame):
         right.pack(side="left", fill="both", expand=True, padx=(18, 0))
         self.info_var = tk.StringVar(value="Проект не открыт")
         ttk.Label(right, textvariable=self.info_var, font=("Segoe UI", 11, "bold")).pack(anchor="w")
-        ttk.Label(right, text="ЛКМ — рисовать выбранным цветом, ПКМ — стереть (цвет 0). "
-                              "Тайл 8×8 пикселей, 16 байт (2 бита на пиксель).").pack(anchor="w", pady=(2, 8))
+        self.tool_hint_var = tk.StringVar(value="")
+        ttk.Label(right, textvariable=self.tool_hint_var, wraplength=560, justify="left",
+                  foreground="#333333").pack(anchor="w", pady=(2, 8))
         row = ttk.Frame(right)
         row.pack(anchor="w")
         side = 8 * CELL
         self.canvas = tk.Canvas(row, width=side, height=side, bg="#1c1c1c", highlightthickness=2,
                                 highlightbackground="#444444", cursor="pencil")
         self.canvas.pack(side="left")
-        self.canvas.bind("<Button-1>", lambda e: self._paint(e, False))
-        self.canvas.bind("<B1-Motion>", lambda e: self._paint(e, False))
-        self.canvas.bind("<Button-3>", lambda e: self._paint(e, True))
-        self.canvas.bind("<B3-Motion>", lambda e: self._paint(e, True))
+        self.canvas.bind("<Button-1>", lambda e: self._press(e, False))
+        self.canvas.bind("<B1-Motion>", lambda e: self._drag(e, False))
+        self.canvas.bind("<ButtonRelease-1>", lambda e: self._release())
+        self.canvas.bind("<Button-3>", lambda e: self._press(e, True))
+        self.canvas.bind("<B3-Motion>", lambda e: self._drag(e, True))
+        self.canvas.bind("<ButtonRelease-3>", lambda e: self._release())
 
         pal_col = ttk.Frame(row)
         pal_col.pack(side="left", anchor="n", padx=(18, 0))
@@ -126,6 +150,66 @@ class SpriteEditor(ttk.Frame):
         for b in self._tool_buttons:
             b.configure(state=state)
 
+    def _update_tool_hint(self) -> None:
+        if self.tool == "fill":
+            text = ("Заливка: ЛКМ — залить область выбранным цветом, ПКМ — цветом 0. "
+                    "Заливается вся связная область одинаковых пикселей.")
+        elif self.tool == "pipette":
+            text = "Пипетка: клик по пикселю — взять его цвет (он станет выбранным цветом)."
+        else:
+            text = ("Карандаш: ЛКМ — рисовать выбранным цветом, ПКМ — стереть (цвет 0). "
+                    "Тайл 8×8 пикселей.")
+        self.tool_hint_var.set(text)
+
+    def _on_tool(self) -> None:
+        self.tool = self.tool_var.get()
+        self.canvas.configure(cursor={"fill": "spraycan", "pipette": "tcross"}.get(self.tool, "pencil"))
+        self._update_tool_hint()
+
+    def _update_history_buttons(self) -> None:
+        if not hasattr(self, "_undo_btn"):
+            return
+        can = self.project is not None
+        self._undo_btn.configure(state="normal" if can and self._undo else "disabled")
+        self._redo_btn.configure(state="normal" if can and self._redo else "disabled")
+
+    def _record(self) -> None:
+        """Запомнить состояние набора перед изменением (для отмены)."""
+        self._undo.append((self.tileset, self.index, list(self._target())))
+        if len(self._undo) > 100:
+            self._undo.pop(0)
+        self._redo.clear()
+        self._update_history_buttons()
+
+    def undo(self) -> bool:
+        if self.project is None or not self._undo:
+            return False
+        self._redo.append((self.tileset, self.index, list(self._target())))
+        tileset, index, tiles = self._undo.pop()
+        self._restore(tileset, index, tiles)
+        self.hint_var.set("Отменено")
+        return True
+
+    def redo(self) -> bool:
+        if self.project is None or not self._redo:
+            return False
+        self._undo.append((self.tileset, self.index, list(self._target())))
+        tileset, index, tiles = self._redo.pop()
+        self._restore(tileset, index, tiles)
+        self.hint_var.set("Повторено")
+        return True
+
+    def _restore(self, tileset: str, index: int, tiles: list[bytes]) -> None:
+        self.tileset = tileset
+        self.ts_var.set(tileset)
+        tgt = self._target()
+        tgt[:] = tiles
+        self.index = max(0, min(index, len(tgt) - 1))
+        self._ensure_not_empty()
+        self._after_change(full=True)
+        self._update_history_buttons()
+        self.app.mark_dirty()
+
     # ------------------------------------------------------------- данные
     def _target(self) -> list[bytes]:
         return self.project.sprites if self.tileset == "spr" else self.project.tiles
@@ -141,9 +225,18 @@ class SpriteEditor(ttk.Frame):
         self.ts_var.set("spr")
         self.tileset = "spr"
         self.index = 0
+        self.tool = "pencil"
+        self.tool_var.set("pencil")
+        self._undo.clear()
+        self._redo.clear()
+        self._pressing = False
+        self._stroke_pushed = False
+        self.hint_var.set("")
         self._set_tools_enabled(True)
+        self._on_tool()
         self._ensure_not_empty()
         self._after_change(full=True)
+        self._update_history_buttons()
 
     def refresh_palette(self) -> None:
         """Перерисовать цвета и миниатюры после правки палитры во вкладке «Палитры»."""
@@ -286,19 +379,91 @@ class SpriteEditor(ttk.Frame):
         if self.project is not None:
             self._update_swatches()
 
+    def _cell_at(self, e) -> tuple[int, int] | None:
+        col = int(e.x // CELL)
+        row = int(e.y // CELL)
+        if 0 <= col < 8 and 0 <= row < 8:
+            return row, col
+        return None
+
+    def _press(self, e, erase: bool) -> None:
+        if self.project is None:
+            return
+        self._pressing = True
+        self._stroke_pushed = False
+        self._apply_tool(e, erase)
+
+    def _drag(self, e, erase: bool) -> None:
+        if self.project is None:
+            return
+        if self.tool == "pencil":
+            self._apply_tool(e, erase)
+
+    def _release(self) -> None:
+        self._pressing = False
+        self._stroke_pushed = False
+
+    def _apply_tool(self, e, erase: bool) -> None:
+        if self.tool == "pipette":
+            self._pick_pixel(e)
+        elif self.tool == "fill":
+            self._fill(e, 0 if erase else self.color)
+        else:
+            self._paint(e, erase)
+
     def _paint(self, e, erase: bool) -> None:
         if self.project is None:
             return
-        col = int(e.x // CELL)
-        row = int(e.y // CELL)
-        if not (0 <= col < 8 and 0 <= row < 8):
+        pos = self._cell_at(e)
+        if pos is None:
             return
+        row, col = pos
         c = 0 if erase else self.color
         if self.pixels[row][col] == c:
             return
+        if not self._stroke_pushed:
+            self._record()
+            self._stroke_pushed = True
         self.pixels[row][col] = c
         self.canvas.itemconfigure(self._cell_items[row][col], fill=self._colors()[c])
         self._commit()
+        if not self._pressing:
+            self._stroke_pushed = False
+
+    def _fill(self, e, c: int) -> None:
+        if self.project is None:
+            return
+        pos = self._cell_at(e)
+        if pos is None:
+            return
+        row, col = pos
+        target = self.pixels[row][col]
+        if target == c:
+            return
+        self._record()
+        stack = [(row, col)]
+        while stack:
+            r, k = stack.pop()
+            if self.pixels[r][k] != target:
+                continue
+            self.pixels[r][k] = c
+            for nr, nk in ((r - 1, k), (r + 1, k), (r, k - 1), (r, k + 1)):
+                if 0 <= nr < 8 and 0 <= nk < 8 and self.pixels[nr][nk] == target:
+                    stack.append((nr, nk))
+        self._draw_canvas()
+        self._commit()
+        self.hint_var.set(f"Заливка: цвет {c}")
+
+    def _pick_pixel(self, e) -> None:
+        if self.project is None:
+            return
+        pos = self._cell_at(e)
+        if pos is None:
+            return
+        row, col = pos
+        self.color = self.pixels[row][col]
+        self._update_swatches()
+        self.hint_var.set(f"Взят цвет {self.color} (пиксель {row + 1},{col + 1})")
 
     def _commit(self) -> None:
         self._target()[self.index] = pixels_to_tile(self.pixels)
@@ -315,6 +480,7 @@ class SpriteEditor(ttk.Frame):
                 "Удалите лишние тайлы или используйте другой набор.",
                 parent=self)
             return False
+        self._record()
         tgt.append(data)
         self.index = len(tgt) - 1
         self._after_change(full=True)
@@ -332,6 +498,9 @@ class SpriteEditor(ttk.Frame):
     def _clear_tile(self) -> None:
         if self.project is None:
             return
+        if all(v == 0 for row in self.pixels for v in row):
+            return
+        self._record()
         self.pixels = [[0] * 8 for _ in range(8)]
         self._draw_canvas()
         self._commit()
@@ -339,6 +508,7 @@ class SpriteEditor(ttk.Frame):
     def _flip(self, axis: str) -> None:
         if self.project is None:
             return
+        self._record()
         if axis == "x":
             self.pixels = [list(reversed(row)) for row in self.pixels]
         else:

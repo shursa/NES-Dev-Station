@@ -60,7 +60,9 @@
  "files": {
   "tiles": "gfx/tiles.json",
   "sprites": "gfx/sprites.json",
-  "screen": "gfx/screen.json"
+  "screen": "gfx/screen.json",
+  "metatiles": "gfx/metatiles.json",
+  "map": "gfx/map.json"
  },
  "sources": [
   "src/main.s"

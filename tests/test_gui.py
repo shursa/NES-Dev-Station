@@ -115,6 +115,79 @@ class TestGuiSmoke(unittest.TestCase):
             app.do_stop()
             app.destroy()
 
+    def test_sprite_tools_and_undo(self):
+        from nesdevstation.assets import tile_pixels
+
+        app = self.app_mod.App()
+        app.withdraw()
+        try:
+            self.assertTrue(app.open_project(self.root_dir))
+            ed = app.tab_sprite
+
+            # чистим тайл 0 и заливаем его целиком цветом 2 одним кликом
+            ed._clear_tile()
+            self.assertEqual(ed._target()[0], bytes(16))
+            ed.tool_var.set("fill")
+            ed._on_tool()
+
+            class Ev:
+                x = 5
+                y = 5
+
+            ed._pick_color(2)
+            ed._press(Ev(), False)
+            ed._release()
+            grid = tile_pixels(ed._target()[0])
+            self.assertTrue(all(v == 2 for row in grid for v in row))
+            # отмена и повтор заливки
+            self.assertTrue(ed.undo())
+            self.assertEqual(ed._target()[0], bytes(16))
+            self.assertTrue(ed.redo())
+            grid = tile_pixels(ed._target()[0])
+            self.assertTrue(all(v == 2 for row in grid for v in row))
+
+            # пипетка берёт цвет из пикселя
+            ed._pick_color(0)
+            ed.tool_var.set("pipette")
+            ed._on_tool()
+            ed._press(Ev(), True)
+            ed._release()
+            self.assertEqual(ed.color, 2)
+            ed.tool_var.set("pencil")
+            ed._on_tool()
+
+            # карандаш: два пикселя за один штрих отменяются разом
+            ed._pick_color(3)
+            ed._press(Ev(), False)
+            ev2 = type("E", (), {"x": 35, "y": 5})()
+            ed._drag(ev2, False)
+            ed._release()
+            row = tile_pixels(ed._target()[0])[0]
+            self.assertEqual((row[0], row[1]), (3, 3))
+            self.assertTrue(ed.undo())
+            row = tile_pixels(ed._target()[0])[0]
+            self.assertEqual((row[0], row[1]), (2, 2))
+
+            # новый тайл тоже отменяется
+            n = len(ed._target())
+            ed._add_tile()
+            self.assertEqual(len(ed._target()), n + 1)
+            self.assertTrue(ed.undo())
+            self.assertEqual(len(ed._target()), n)
+
+            # Ctrl+Z через главное окно работает для активной вкладки
+            app.notebook.select(app.tab_sprite)
+            ed._pick_color(1)
+            ed._press(Ev(), False)
+            ed._release()
+            self.assertEqual(tile_pixels(ed._target()[0])[0][0], 1)
+            app._history("undo")
+            self.assertEqual(tile_pixels(ed._target()[0])[0][0], 2)
+            self.assertEqual(self.calls, [])
+        finally:
+            app.do_stop()
+            app.destroy()
+
     def test_palette_editor(self):
         from nesdevstation.palette import NES_PALETTE_HEX
 
@@ -210,9 +283,31 @@ class TestGuiSmoke(unittest.TestCase):
 
             # правый клик — стереть (пустой метатайл из тайла 0)
             se._paint(Ev(), erase=True)
+            empty = app.project.map_meta[mr][mc]
+            self.assertNotEqual(empty, brick)
             for dr in (0, 1):
                 for dc in (0, 1):
                     self.assertEqual(app.project.screen_tiles[mr * 2 + dr][mc * 2 + dc], 0)
+
+            # отмена возвращает кирпич, повтор — снова пусто
+            self.assertTrue(se.undo())
+            self.assertEqual(app.project.map_meta[mr][mc], brick)
+            self.assertEqual(app.project.screen_tiles[mr * 2][mc * 2],
+                             app.project.metatiles[brick].tiles[0])
+            self.assertTrue(se.redo())
+            self.assertEqual(app.project.map_meta[mr][mc], empty)
+            self.assertEqual(app.project.screen_tiles[mr * 2][mc * 2], 0)
+
+            # очистка экрана, отмена и повтор
+            before_clear = [list(r) for r in app.project.screen_tiles]
+            se._clear_screen()
+            self.assertTrue(all(v == 0 for row in app.project.screen_tiles for v in row))
+            self.assertTrue(se.undo())
+            self.assertEqual(app.project.screen_tiles, before_clear)
+            self.assertTrue(se.redo())
+            self.assertTrue(all(v == 0 for row in app.project.screen_tiles for v in row))
+            self.assertTrue(se.undo())
+            self.assertEqual(app.project.screen_tiles, before_clear)
 
             # сохранение и сборка: карта и экран на диске и в ROM
             app.do_build()

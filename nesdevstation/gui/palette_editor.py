@@ -45,9 +45,9 @@ class PaletteEditor(ttk.Frame):
 
         left = ttk.Frame(body)
         left.pack(side="left", anchor="n")
-        self._build_group(left, "bg", "Фон — 4 палитры ($3F00–$3F0F)",
+        self._build_group(left, "bg", "Фон — 4 палитры",
                           "Цвет 0 у фона общий для всего экрана: меняется сразу во всех палитрах.")
-        self._build_group(left, "spr", "Спрайты — 4 палитры ($3F10–$3F1F)",
+        self._build_group(left, "spr", "Спрайты — 4 палитры",
                           "Цвет 0 у спрайтов прозрачный — его выбрать нельзя.")
 
         right = ttk.Frame(body)
@@ -64,8 +64,8 @@ class PaletteEditor(ttk.Frame):
             cv.grid(row=r, column=c, padx=1, pady=1)
             cv.bind("<Button-1>", lambda e, i=idx: self._apply_color(i))
             self.color_cells.append(cv)
-        ttk.Label(right, text="RAM палитры PPU: $3F00–$3F1F. Палитра на область 2×2 тайла\n"
-                              "назначается на экране (редактор экрана — в следующем шаге).",
+        ttk.Label(right, text="В каждой палитре 4 цвета. Какой палитрой рисовать блок 2×2 тайла,\n"
+                              "выбирается в редакторе метатайла на вкладке «Экран».",
                   foreground="#555555", justify="left").pack(anchor="w", pady=(10, 0))
 
     def _build_group(self, parent, group: str, title: str, note: str) -> None:
