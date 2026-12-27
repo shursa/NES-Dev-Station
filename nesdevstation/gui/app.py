@@ -15,6 +15,7 @@ from ..emulator.nes import (
 )
 from ..png import encode_png
 from ..project import Project, ProjectError, build_project, create_starter_project, safe_name
+from . import theme
 from .palette_editor import PaletteEditor
 from .screen_editor import ScreenEditor
 from .sprite_editor import SpriteEditor
@@ -30,12 +31,7 @@ KEYMAP = {
     "Return": BTN_START, "Shift_L": BTN_SELECT, "Shift_R": BTN_SELECT,
 }
 
-BUTTON_COLORS = {
-    None: ("#e6e9ef", "#d5dae3", "#1b1b1b"),
-    "amber": ("#f2b134", "#e0a020", "#1b1b1b"),
-    "teal": ("#2a9d8f", "#238579", "#ffffff"),
-    "red": ("#e76f51", "#d05c40", "#ffffff"),
-}
+WELCOME_BG = "#141a3a"
 
 
 def frame_to_photo(frame, zoom: int = ZOOM) -> tk.PhotoImage:
@@ -56,10 +52,10 @@ class App(tk.Tk):
         self.title(APP_TITLE)
         self.geometry("1080x800")
         self.minsize(960, 700)
-        self.configure(bg="#f7f8fa")
-        style = ttk.Style(self)
-        if "vista" in style.theme_names():
-            style.theme_use("vista")
+        theme.apply_ttk(self, theme.current)
+        self._toolbar_buttons: list[tuple[tk.Button, str | None]] = []
+        self._toolbar_frames: list[tk.Frame] = []
+        self.theme_btn: tk.Button | None = None
 
         self.project: Project | None = None
         self.project_dir: Path | None = None
@@ -81,6 +77,7 @@ class App(tk.Tk):
 
         self._build_ui()
         self._bind_keys()
+        self._apply_theme()
         self._set_project_buttons(False)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -89,19 +86,45 @@ class App(tk.Tk):
 
     # ==================================================================== UI
     def _tool_btn(self, parent, text: str, command, color: str | None = None) -> tk.Button:
-        bg, active, fg = BUTTON_COLORS[color]
+        bg, active, fg = theme.current["toolbar"][color]
         b = tk.Button(parent, text=text, command=command, bg=bg, fg=fg, activebackground=active,
                       activeforeground=fg, relief="flat", bd=0, padx=12, pady=6,
                       cursor="hand2", font=("Segoe UI", 10))
         b.pack(side="left", padx=3)
+        self._toolbar_buttons.append((b, color))
         return b
+
+    def toggle_theme(self) -> None:
+        """Переключить светлую и тёмную тему."""
+        theme.toggle()
+        self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        t = theme.current
+        theme.apply_ttk(self, t)
+        for frame in self._toolbar_frames:
+            frame.configure(bg=t["bg"])
+        for btn, color in self._toolbar_buttons:
+            bg, active, fg = t["toolbar"][color]
+            btn.configure(bg=bg, fg=fg, activebackground=active, activeforeground=fg)
+        if self.theme_btn is not None:
+            bg, active, fg = t["toolbar"][None]
+            self.theme_btn.configure(text="Светлая тема" if t["name"] == "dark" else "Тёмная тема",
+                                     bg=bg, fg=fg, activebackground=active, activeforeground=fg)
+        self.preview_label.configure(bg=t["preview_bg"], highlightbackground=t["canvas_border"])
+        self.log_text.configure(bg=t["log_bg"], fg=t["fg"], insertbackground=t["fg"])
+        self.play_canvas.configure(bg=t["preview_bg"])
+        self.tab_sprite.apply_theme()
+        self.tab_palette.apply_theme()
+        self.tab_screen.apply_theme()
 
     def _build_ui(self) -> None:
         # ---------- панель инструментов ----------
-        bar = tk.Frame(self, bg="#f7f8fa")
+        bar = tk.Frame(self, bg=theme.current["bg"])
         bar.pack(fill="x")
-        inner = tk.Frame(bar, bg="#f7f8fa")
+        inner = tk.Frame(bar, bg=theme.current["bg"])
         inner.pack(fill="x", padx=8, pady=7)
+        self._toolbar_frames = [bar, inner]
         self._tool_btn(inner, "＋ Новый проект", self.new_project, "amber")
         self._tool_btn(inner, "Открыть…", self.choose_open)
         b_save = self._tool_btn(inner, "Сохранить", self.do_save)
@@ -111,6 +134,9 @@ class App(tk.Tk):
         b_stop = self._tool_btn(inner, "■ Стоп", self.do_stop)
         b_export = self._tool_btn(inner, "Экспорт .nes…", self.export_rom)
         self.project_buttons = [b_save, b_build, b_play, b_stop, b_export]
+        self.theme_btn = tk.Button(inner, text="Тёмная тема", command=self.toggle_theme, relief="flat",
+                                   bd=0, padx=12, pady=6, cursor="hand2", font=("Segoe UI", 10))
+        self.theme_btn.pack(side="right", padx=3)
 
         # ---------- строка состояния (пакуется до body, иначе body заберёт всё место) ----------
         self.status_label = ttk.Label(self, textvariable=self.status_var, anchor="w", padding=(10, 5),
@@ -153,7 +179,7 @@ class App(tk.Tk):
         r1.pack(fill="x")
         ttk.Label(r1, text="Встроенный мини-эмулятор (превью игры):").pack(side="left")
         self.play_info = tk.StringVar(value="")
-        ttk.Label(r1, textvariable=self.play_info, foreground="#2a6f97").pack(side="right")
+        ttk.Label(r1, textvariable=self.play_info, style="Link.TLabel").pack(side="right")
         r2 = ttk.Frame(self.tab_play)
         r2.pack(fill="x", pady=(4, 8))
         ttk.Button(r2, text="▶ Играть", command=self.do_play).pack(side="left")
@@ -167,17 +193,24 @@ class App(tk.Tk):
         self.play_canvas.pack()
 
         # ---------- приветственный экран ----------
-        self.welcome = tk.Frame(self.body, bg="#141a3a")
-        box = tk.Frame(self.welcome, bg="#141a3a")
+        self.welcome = tk.Frame(self.body, bg=WELCOME_BG)
+        box = tk.Frame(self.welcome, bg=WELCOME_BG)
         box.place(relx=0.5, rely=0.44, anchor="center")
-        tk.Label(box, text="NES-Dev-Station", bg="#141a3a", fg="#ffd166",
+        stripe = tk.Canvas(box, width=len(theme.NES_STRIPE) * 28 - 6, height=24, bg=WELCOME_BG,
+                           highlightthickness=0)
+        stripe.pack(pady=(0, 16))
+        for i, color in enumerate(theme.NES_STRIPE):
+            stripe.create_rectangle(i * 28, 0, i * 28 + 22, 24, fill=color, outline="")
+        tk.Label(box, text="NES-Dev-Station", bg=WELCOME_BG, fg="#ffd166",
                  font=("Segoe UI", 36, "bold")).pack()
+        tk.Label(box, text="8-БИТНЫЙ КОНСТРУКТОР ИГР ДЛЯ NES", bg=WELCOME_BG, fg="#8fd3ff",
+                 font=("Consolas", 11, "bold")).pack(pady=(6, 8))
         tk.Label(box, text="Конструктор игр для настоящей NES (Nintendo Entertainment System)",
-                 bg="#141a3a", fg="#dfe5ff", font=("Segoe UI", 12)).pack(pady=(4, 2))
+                 bg=WELCOME_BG, fg="#dfe5ff", font=("Segoe UI", 12)).pack(pady=(4, 2))
         tk.Label(box, text="Нарисуйте спрайты, нажмите «Играть» — и получите ROM для консоли.\n"
                            "Никаких настроек и установки: всё уже внутри.",
-                 bg="#141a3a", fg="#aeb8e8", font=("Segoe UI", 10), justify="center").pack(pady=(0, 22))
-        btns = tk.Frame(box, bg="#141a3a")
+                 bg=WELCOME_BG, fg="#aeb8e8", font=("Segoe UI", 10), justify="center").pack(pady=(0, 22))
+        btns = tk.Frame(box, bg=WELCOME_BG)
         btns.pack()
         tk.Button(btns, text="Создать новый проект", command=self.new_project, bg="#f2b134",
                   fg="#1b1b1b", activebackground="#e0a020", relief="flat", bd=0, padx=20, pady=10,
@@ -190,7 +223,7 @@ class App(tk.Tk):
                   bd=0, padx=20, pady=10, font=("Segoe UI", 11), cursor="hand2").pack(side="left", padx=6)
         tk.Label(self.welcome, text="ROM (iNES, mapper 0) работает на реальной NES, флеш-картриджах "
                                    "и в эмуляторах Mesen / FCEUX / Nestopia",
-                 bg="#141a3a", fg="#7d88bd", font=("Segoe UI", 9)).place(relx=0.5, rely=0.94, anchor="center")
+                 bg=WELCOME_BG, fg="#7d88bd", font=("Segoe UI", 9)).place(relx=0.5, rely=0.94, anchor="center")
         self.welcome.place(relx=0, rely=0, relwidth=1, relheight=1)
 
     def _bind_keys(self) -> None:

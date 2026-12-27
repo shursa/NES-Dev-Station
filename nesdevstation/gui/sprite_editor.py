@@ -8,6 +8,7 @@ from tkinter import messagebox, ttk
 from ..assets import pixels_to_tile, tile_pixels
 from ..palette import rgb
 from ..project import MAX_TILES
+from . import theme
 
 CELL = 30          # размер одного пикселя тайла на холсте редактирования
 COLS = 6           # колонок миниатюр в списке
@@ -79,7 +80,7 @@ class SpriteEditor(ttk.Frame):
         self._undo_btn.pack(side="left")
         self._redo_btn = ttk.Button(tools, text="↷ Повторить", command=self.redo)
         self._redo_btn.pack(side="left", padx=(4, 0))
-        ttk.Label(tools, text="  Ctrl+Z / Ctrl+Y", foreground="#555555").pack(side="left", padx=(8, 0))
+        ttk.Label(tools, text="  Ctrl+Z / Ctrl+Y", style="Muted.TLabel").pack(side="left", padx=(8, 0))
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True, pady=(10, 0))
@@ -90,8 +91,9 @@ class SpriteEditor(ttk.Frame):
         ttk.Label(left, text="Тайлы (клик — выбрать)").pack(anchor="w", pady=(0, 4))
         lf = ttk.Frame(left)
         lf.pack(fill="y", expand=True)
-        self.list_canvas = tk.Canvas(lf, width=COLS * STEP + 6, height=440, bg="#eef1f6",
-                                     highlightthickness=1, highlightbackground="#9aa3b2")
+        self.list_canvas = tk.Canvas(lf, width=COLS * STEP + 6, height=440,
+                                     bg=theme.current["list_bg"], highlightthickness=1,
+                                     highlightbackground=theme.current["canvas_border"])
         sb = ttk.Scrollbar(lf, orient="vertical", command=self.list_canvas.yview)
         self.list_canvas.configure(yscrollcommand=sb.set)
         self.list_canvas.pack(side="left", fill="y")
@@ -107,12 +109,13 @@ class SpriteEditor(ttk.Frame):
         ttk.Label(right, textvariable=self.info_var, font=("Segoe UI", 11, "bold")).pack(anchor="w")
         self.tool_hint_var = tk.StringVar(value="")
         ttk.Label(right, textvariable=self.tool_hint_var, wraplength=560, justify="left",
-                  foreground="#333333").pack(anchor="w", pady=(2, 8))
+                  style="TLabel").pack(anchor="w", pady=(2, 8))
         row = ttk.Frame(right)
         row.pack(anchor="w")
         side = 8 * CELL
-        self.canvas = tk.Canvas(row, width=side, height=side, bg="#1c1c1c", highlightthickness=2,
-                                highlightbackground="#444444", cursor="pencil")
+        self.canvas = tk.Canvas(row, width=side, height=side, bg=theme.current["tile_canvas_bg"],
+                                highlightthickness=2, highlightbackground=theme.current["tile_grid"],
+                                cursor="pencil")
         self.canvas.pack(side="left")
         self.canvas.bind("<Button-1>", lambda e: self._press(e, False))
         self.canvas.bind("<B1-Motion>", lambda e: self._drag(e, False))
@@ -129,8 +132,8 @@ class SpriteEditor(ttk.Frame):
         for c in range(4):
             line = ttk.Frame(pal_col)
             line.pack(anchor="w", pady=3)
-            sw = tk.Canvas(line, width=44, height=44, highlightthickness=3, highlightbackground="#888888",
-                           cursor="hand2")
+            sw = tk.Canvas(line, width=44, height=44, highlightthickness=3,
+                           highlightbackground=theme.current["canvas_border"], cursor="hand2")
             sw.pack(side="left")
             sw.bind("<Button-1>", lambda e, col=c: self._pick_color(col))
             lbl = ttk.Label(line, text="", width=18)
@@ -140,10 +143,10 @@ class SpriteEditor(ttk.Frame):
             self.swatch_labels.append(lbl)
         ttk.Label(pal_col, text="Цвета берутся из палитры 0\nсоответствующего набора.\n"
                                 "Менять цвета — во вкладке «Палитры».",
-                  foreground="#555555").pack(anchor="w", pady=(10, 0))
+                  style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
 
         self.hint_var = tk.StringVar(value="")
-        ttk.Label(self, textvariable=self.hint_var, foreground="#555555").pack(anchor="w", pady=(8, 0))
+        ttk.Label(self, textvariable=self.hint_var, style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
 
     def _set_tools_enabled(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
@@ -248,6 +251,18 @@ class SpriteEditor(ttk.Frame):
         self._rebuild_list()
         self._update_info()
 
+    def apply_theme(self) -> None:
+        """Перекрасить tk-холсты под текущую тему (ttk-стили обновляет App)."""
+        t = theme.current
+        self.list_canvas.configure(bg=t["list_bg"], highlightbackground=t["canvas_border"])
+        self.canvas.configure(bg=t["tile_canvas_bg"], highlightbackground=t["tile_grid"])
+        if self.project is not None:
+            self._load_pixels()
+            self._update_swatches()
+            self._draw_canvas()
+            self._rebuild_list()
+            self._update_info()
+
     def _ensure_not_empty(self) -> None:
         tgt = self._target()
         if not tgt:
@@ -285,18 +300,21 @@ class SpriteEditor(ttk.Frame):
         colors = self._colors()
         names = ["фон / прозрачный", "цвет 1", "цвет 2", "цвет 3"]
         for c, (sw, lbl) in enumerate(zip(self.swatches, self.swatch_labels)):
-            sw.configure(bg=colors[c], highlightbackground="#f4a300" if c == self.color else "#888888")
+            sw.configure(bg=colors[c],
+                         highlightbackground=theme.SELECTED_OUTLINE if c == self.color
+                         else theme.current["canvas_border"])
             mark = "● " if c == self.color else "○ "
             lbl.configure(text=f"{mark}{names[c]}  (${pal[c]:02X})")
 
     def _draw_canvas(self) -> None:
         self.canvas.delete("all")
         colors = self._colors()
+        grid_line = theme.current["tile_grid"]
         for r in range(8):
             for c in range(8):
                 self._cell_items[r][c] = self.canvas.create_rectangle(
                     c * CELL, r * CELL, (c + 1) * CELL, (r + 1) * CELL,
-                    fill=colors[self.pixels[r][c]], outline="#3c3c3c")
+                    fill=colors[self.pixels[r][c]], outline=grid_line)
 
     def _rebuild_list(self) -> None:
         self.list_canvas.delete("all")
@@ -312,8 +330,8 @@ class SpriteEditor(ttk.Frame):
             item = self.list_canvas.create_image(x, y, anchor="nw", image=img)
             self._thumbs.append(img)
             self._thumb_items.append(item)
-            self.list_canvas.create_text(x + 1, y + 31, anchor="nw", text=str(i), fill="#333333",
-                                         font=("Segoe UI", 7))
+            self.list_canvas.create_text(x + 1, y + 31, anchor="nw", text=str(i),
+                                         fill=theme.current["list_fg"], font=("Segoe UI", 7))
         self._list_height = rows * STEP + 8
         self.list_canvas.configure(scrollregion=(0, 0, COLS * STEP + 6, self._list_height))
         self._mark_selection()
@@ -332,7 +350,7 @@ class SpriteEditor(ttk.Frame):
             return
         x = 5 + (self.index % COLS) * STEP
         y = 5 + (self.index // COLS) * STEP
-        self.list_canvas.create_rectangle(x - 2, y - 2, x + 33, y + 33, outline="#f4a300",
+        self.list_canvas.create_rectangle(x - 2, y - 2, x + 33, y + 33, outline=theme.SELECTED_OUTLINE,
                                           width=3, tags="sel")
         # прокручиваем список так, чтобы выбранный тайл был виден
         h = max(1, getattr(self, "_list_height", 1))

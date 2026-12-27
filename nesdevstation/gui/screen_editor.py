@@ -11,6 +11,7 @@ from ..builder import SCREEN_H, SCREEN_W
 from ..palette import rgb
 from ..png import encode_png
 from ..project import MAX_METATILES, META_COLS, META_ROWS, Metatile
+from . import theme
 
 ZOOM = 2
 CELL = 16 * ZOOM                 # 32 px на метатайл
@@ -108,8 +109,9 @@ class ScreenEditor(ttk.Frame):
 
         left = ttk.Frame(body)
         left.pack(side="left", anchor="n")
-        self.canvas = tk.Canvas(left, width=SCREEN_W * ZOOM, height=SCREEN_H * ZOOM, bg="#101010",
-                                highlightthickness=1, highlightbackground="#9aa3b2", cursor="pencil")
+        self.canvas = tk.Canvas(left, width=SCREEN_W * ZOOM, height=SCREEN_H * ZOOM,
+                                bg=theme.current["preview_bg"], highlightthickness=1,
+                                highlightbackground=theme.current["canvas_border"], cursor="pencil")
         self.canvas.pack()
         self.canvas.bind("<Button-1>", lambda e: self._press(e, False))
         self.canvas.bind("<B1-Motion>", lambda e: self._drag(e, False))
@@ -123,13 +125,14 @@ class ScreenEditor(ttk.Frame):
         ttk.Label(right, text="Метатайлы (клик — выбрать кисть)",
                   font=("Segoe UI", 11, "bold")).pack(anchor="w")
         self.info_var = tk.StringVar(value="")
-        ttk.Label(right, textvariable=self.info_var, foreground="#2a6f97", wraplength=300,
+        ttk.Label(right, textvariable=self.info_var, style="Link.TLabel", wraplength=300,
                   justify="left").pack(anchor="w", pady=(2, 6))
 
         lf = ttk.Frame(right)
         lf.pack(anchor="w")
-        self.list_canvas = tk.Canvas(lf, width=LIST_COLS * LIST_STEP + 8, height=380, bg="#eef1f6",
-                                     highlightthickness=1, highlightbackground="#9aa3b2")
+        self.list_canvas = tk.Canvas(lf, width=LIST_COLS * LIST_STEP + 8, height=380,
+                                     bg=theme.current["list_bg"], highlightthickness=1,
+                                     highlightbackground=theme.current["canvas_border"])
         sb = ttk.Scrollbar(lf, orient="vertical", command=self.list_canvas.yview)
         self.list_canvas.configure(yscrollcommand=sb.set)
         self.list_canvas.pack(side="left")
@@ -156,7 +159,7 @@ class ScreenEditor(ttk.Frame):
         ttk.Label(right, text="Метатайл = 4 фоновых тайла 2×2 + палитра (0..3).\n"
                               "Пустой метатайл можно нарисовать ПКМ — он создастся сам.\n"
                               "Отмена и повтор — Ctrl+Z / Ctrl+Y.",
-                  foreground="#555555", justify="left").pack(anchor="w", pady=(8, 0))
+                  style="Muted.TLabel", justify="left").pack(anchor="w", pady=(8, 0))
 
     def _set_tools_enabled(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
@@ -226,6 +229,14 @@ class ScreenEditor(ttk.Frame):
             return
         self._render_all()
 
+    def apply_theme(self) -> None:
+        """Перекрасить tk-холсты под текущую тему (ttk-стили обновляет App)."""
+        t = theme.current
+        self.canvas.configure(bg=t["preview_bg"], highlightbackground=t["canvas_border"])
+        self.list_canvas.configure(bg=t["list_bg"], highlightbackground=t["canvas_border"])
+        if self.project is not None:
+            self._render_all()
+
     def _render_all(self) -> None:
         self._render_screen()
         self._rebuild_list()
@@ -258,8 +269,8 @@ class ScreenEditor(ttk.Frame):
             item = self.list_canvas.create_image(x, y, anchor="nw", image=photo)
             self._thumbs.append(photo)
             self._thumb_items.append(item)
-            self.list_canvas.create_text(x, y + 32, anchor="nw", text=str(i), fill="#333333",
-                                         font=("Segoe UI", 7))
+            self.list_canvas.create_text(x, y + 32, anchor="nw", text=str(i),
+                                         fill=theme.current["list_fg"], font=("Segoe UI", 7))
         rows = max(1, (len(self.project.metatiles) + LIST_COLS - 1) // LIST_COLS)
         self.list_canvas.configure(scrollregion=(0, 0, LIST_COLS * LIST_STEP + 8, rows * LIST_STEP + 8))
         self._mark_selection()
@@ -270,8 +281,8 @@ class ScreenEditor(ttk.Frame):
             return
         x = 5 + (self.meta_index % LIST_COLS) * LIST_STEP
         y = 5 + (self.meta_index // LIST_COLS) * LIST_STEP
-        self.list_canvas.create_rectangle(x - 2, y - 2, x + 33, y + 33, outline="#f4a300", width=3,
-                                          tags="sel")
+        self.list_canvas.create_rectangle(x - 2, y - 2, x + 33, y + 33, outline=theme.SELECTED_OUTLINE,
+                                          width=3, tags="sel")
         h = max(1, (len(self.project.metatiles) + LIST_COLS - 1) // LIST_COLS * LIST_STEP + 8)
         top, bottom = self.list_canvas.yview()
         if bottom - top < 0.999:
@@ -424,6 +435,7 @@ class MetatileDialog(tk.Toplevel):
         self.title("Изменить метатайл" if meta is not None else "Новый метатайл")
         self.resizable(False, False)
         self.transient(parent)
+        self.configure(bg=theme.current["bg"])
         self.project = project
         self.tiles = list(meta.tiles) if meta is not None else [0, 0, 0, 0]
         self.palette = int(meta.palette) if meta is not None else 0
@@ -444,8 +456,9 @@ class MetatileDialog(tk.Toplevel):
         left = ttk.Frame(body)
         left.pack(side="left", anchor="n")
         ttk.Label(left, text="Метатайл 16×16").pack(anchor="w")
-        self.preview = tk.Canvas(left, width=DIALOG_CELL, height=DIALOG_CELL, bg="#101010",
-                                 highlightthickness=1, highlightbackground="#9aa3b2", cursor="hand2")
+        self.preview = tk.Canvas(left, width=DIALOG_CELL, height=DIALOG_CELL,
+                                 bg=theme.current["preview_bg"], highlightthickness=1,
+                                 highlightbackground=theme.current["canvas_border"], cursor="hand2")
         self.preview.pack(pady=(4, 6))
         self.preview.bind("<Button-1>", self._on_preview_click)
         self.slot_var = tk.StringVar(value="")
@@ -465,8 +478,9 @@ class MetatileDialog(tk.Toplevel):
         lf = ttk.Frame(right)
         lf.pack(anchor="w", pady=(4, 0))
         cols, step = TILE_COLS, TILE_STEP
-        self.tiles_canvas = tk.Canvas(lf, width=cols * step + 8, height=380, bg="#eef1f6",
-                                      highlightthickness=1, highlightbackground="#9aa3b2")
+        self.tiles_canvas = tk.Canvas(lf, width=cols * step + 8, height=380,
+                                      bg=theme.current["list_bg"], highlightthickness=1,
+                                      highlightbackground=theme.current["canvas_border"])
         sb = ttk.Scrollbar(lf, orient="vertical", command=self.tiles_canvas.yview)
         self.tiles_canvas.configure(yscrollcommand=sb.set)
         self.tiles_canvas.pack(side="left")
@@ -492,7 +506,7 @@ class MetatileDialog(tk.Toplevel):
         x = (self.slot % 2) * (DIALOG_CELL // 2)
         y = (self.slot // 2) * (DIALOG_CELL // 2)
         self.preview.create_rectangle(x + 2, y + 2, x + DIALOG_CELL // 2 - 2, y + DIALOG_CELL // 2 - 2,
-                                      outline="#f4a300", width=3)
+                                      outline=theme.SELECTED_OUTLINE, width=3)
         self.slot_var.set(f"Клетка: {self.SLOT_NAMES[self.slot]} (тайл {self.tiles[self.slot]})")
 
     def _rebuild_tiles(self) -> None:
@@ -510,8 +524,8 @@ class MetatileDialog(tk.Toplevel):
             item = self.tiles_canvas.create_image(x, y, anchor="nw", image=photo)
             self._tile_photos.append(photo)
             self._tile_items.append(item)
-            self.tiles_canvas.create_text(x, y + 32, anchor="nw", text=str(i), fill="#333333",
-                                          font=("Segoe UI", 7))
+            self.tiles_canvas.create_text(x, y + 32, anchor="nw", text=str(i),
+                                          fill=theme.current["list_fg"], font=("Segoe UI", 7))
         rows = max(1, (len(self.project.tiles) + cols - 1) // cols)
         self.tiles_canvas.configure(scrollregion=(0, 0, cols * step + 8, rows * step + 8))
 

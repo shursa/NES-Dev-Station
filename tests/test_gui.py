@@ -326,6 +326,37 @@ class TestGuiSmoke(unittest.TestCase):
             app.do_stop()
             app.destroy()
 
+    def test_theme_toggle(self):
+        from nesdevstation.gui import theme
+
+        orig = theme.current
+        theme.current = theme.LIGHT
+        app = self.app_mod.App()
+        app.withdraw()
+        try:
+            self.assertTrue(app.open_project(self.root_dir))
+            self.assertEqual(app.tab_sprite.list_canvas.cget("bg"), theme.LIGHT["list_bg"])
+            app.toggle_theme()
+            self.assertEqual(theme.current["name"], "dark")
+            self.assertEqual(app.cget("bg"), theme.DARK["bg"])
+            self.assertEqual(app.tab_sprite.list_canvas.cget("bg"), theme.DARK["list_bg"])
+            self.assertEqual(app.tab_screen.list_canvas.cget("bg"), theme.DARK["list_bg"])
+            self.assertEqual(app.tab_screen.canvas.cget("bg"), theme.DARK["preview_bg"])
+            self.assertIsNotNone(app.tab_screen._screen_photo)
+            self.assertEqual(app.tab_palette.spr_cells[0][0].cget("bg"), theme.DARK["chip_bg"])
+            self.assertEqual(app.project_buttons[1].cget("bg"), theme.DARK["toolbar"]["teal"][0])
+            self.assertEqual(app.theme_btn.cget("text"), "Светлая тема")
+            self.assertTrue(app.tab_sprite.undo() is False)   # история не сломана сменой темы
+            app.toggle_theme()
+            self.assertEqual(theme.current["name"], "light")
+            self.assertEqual(app.tab_sprite.list_canvas.cget("bg"), theme.LIGHT["list_bg"])
+            self.assertEqual(app.theme_btn.cget("text"), "Тёмная тема")
+            self.assertEqual(self.calls, [])
+        finally:
+            theme.current = orig
+            app.do_stop()
+            app.destroy()
+
     def test_welcome_without_project(self):
         app = self.app_mod.App()
         app.update()

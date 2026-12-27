@@ -6,12 +6,12 @@ import tkinter as tk
 from tkinter import ttk
 
 from ..palette import NES_PALETTE_HEX
+from . import theme
 
 SWATCH = 46        # размер ячейки палитры
 GRID_SWATCH = 30   # размер ячейки таблицы 64 цветов
 GRID_COLS = 16
-SELECTED_OUTLINE = "#f4a300"
-NORMAL_OUTLINE = "#9aa3b2"
+SELECTED_OUTLINE = theme.SELECTED_OUTLINE
 
 
 def _hex(color_index: int) -> str:
@@ -54,23 +54,24 @@ class PaletteEditor(ttk.Frame):
         right.pack(side="left", anchor="n", padx=(26, 0))
         ttk.Label(right, text="Цвета NES (64)", font=("Segoe UI", 11, "bold")).pack(anchor="w")
         self.sel_var = tk.StringVar(value="")
-        ttk.Label(right, textvariable=self.sel_var, foreground="#2a6f97").pack(anchor="w", pady=(2, 8))
+        ttk.Label(right, textvariable=self.sel_var, style="Link.TLabel").pack(anchor="w", pady=(2, 8))
         grid = ttk.Frame(right)
         grid.pack(anchor="w")
         for idx in range(64):
             r, c = divmod(idx, GRID_COLS)
             cv = tk.Canvas(grid, width=GRID_SWATCH, height=GRID_SWATCH, bg=_hex(idx),
-                           highlightthickness=2, highlightbackground="#b8bec9", cursor="hand2")
+                           highlightthickness=2, highlightbackground=theme.current["divider"],
+                           cursor="hand2")
             cv.grid(row=r, column=c, padx=1, pady=1)
             cv.bind("<Button-1>", lambda e, i=idx: self._apply_color(i))
             self.color_cells.append(cv)
         ttk.Label(right, text="В каждой палитре 4 цвета. Какой палитрой рисовать блок 2×2 тайла,\n"
                               "выбирается в редакторе метатайла на вкладке «Экран».",
-                  foreground="#555555", justify="left").pack(anchor="w", pady=(10, 0))
+                  style="Muted.TLabel", justify="left").pack(anchor="w", pady=(10, 0))
 
     def _build_group(self, parent, group: str, title: str, note: str) -> None:
         ttk.Label(parent, text=title, font=("Segoe UI", 11, "bold")).pack(anchor="w")
-        ttk.Label(parent, text=note, foreground="#555555").pack(anchor="w", pady=(0, 6))
+        ttk.Label(parent, text=note, style="Muted.TLabel").pack(anchor="w", pady=(0, 6))
         block = ttk.Frame(parent)
         block.pack(anchor="w", pady=(0, 12))
         cells: list[list[tk.Canvas]] = []
@@ -84,13 +85,13 @@ class PaletteEditor(ttk.Frame):
             for c in range(4):
                 transparent = group == "spr" and c == 0
                 cv = tk.Canvas(row, width=SWATCH, height=SWATCH, highlightthickness=3,
-                               highlightbackground=NORMAL_OUTLINE,
+                               highlightbackground=theme.current["canvas_border"],
                                cursor="arrow" if transparent else "hand2")
                 cv.pack(side="left", padx=3)
                 if transparent:
-                    cv.configure(bg="#e3e7ee")
-                    mark = cv.create_text(SWATCH // 2 + 1, SWATCH // 2 + 1, text="—", fill="#8a93a5",
-                                          font=("Segoe UI", 14))
+                    cv.configure(bg=theme.current["chip_bg"])
+                    mark = cv.create_text(SWATCH // 2 + 1, SWATCH // 2 + 1, text="—",
+                                          fill=theme.current["chip_fg"], font=("Segoe UI", 14))
                     mrow.append(mark)
                 else:
                     mrow.append(None)
@@ -156,7 +157,18 @@ class PaletteEditor(ttk.Frame):
             return False
         return self.sel == (group, pal, col)
 
+    def apply_theme(self) -> None:
+        """Перекрасить tk-холсты под текущую тему (ttk-стили обновляет App)."""
+        self._refresh()
+
     def _refresh(self) -> None:
+        t = theme.current
+        for p in range(4):
+            cv = self.spr_cells[p][0]
+            cv.configure(bg=t["chip_bg"])
+            mark = self.spr_marks[p][0]
+            if mark is not None:
+                cv.itemconfigure(mark, fill=t["chip_fg"])
         if self.project is None:
             return
         for group, cells in (("bg", self.bg_cells), ("spr", self.spr_cells)):
@@ -167,10 +179,10 @@ class PaletteEditor(ttk.Frame):
                     cv = cells[p][c]
                     cv.configure(bg=_hex(self._color_at(group, p, c)),
                                  highlightbackground=SELECTED_OUTLINE if self._is_selected(group, p, c)
-                                 else NORMAL_OUTLINE)
+                                 else t["canvas_border"])
         group, pal, col = self.sel
         cur = self._color_at(group, pal, col)
         group_name = "Фон" if group == "bg" else "Спрайты"
         self.sel_var.set(f"Выбрано: {group_name} · палитра {pal} · цвет {col}   →   сейчас ${cur:02X}")
         for i, cv in enumerate(self.color_cells):
-            cv.configure(highlightbackground=SELECTED_OUTLINE if i == cur else "#b8bec9")
+            cv.configure(highlightbackground=SELECTED_OUTLINE if i == cur else t["divider"])

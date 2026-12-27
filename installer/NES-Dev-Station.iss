@@ -8,7 +8,7 @@
 ; Установка выполняется per-user (без прав администратора и UAC).
 
 #define MyAppName "NES-Dev-Station"
-#define MyAppVersion "0.4.0"
+#define MyAppVersion "0.4.1"
 #define MyAppExeName "NES-Dev-Station.exe"
 
 [Setup]
