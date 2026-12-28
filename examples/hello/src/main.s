@@ -1,23 +1,51 @@
 ; ============================================================================
 ; NES-Dev-Station — стартовый код игры.
 ; Движок вызывает: GameInit (один раз при старте) и GameUpdate (каждый кадр).
-; OAM_BUF — буфер спрайтов: 64 спрайта по 4 байта: Y-1, номер тайла, атрибуты, X.
+;
+; В проекте есть персонаж «hero» (16x16, 2 кадра). Конструктор сам собирает
+; его таблицы в DATA: CharCount, CharTable, Char_hero_0, Char_hero_1.
+; Рисуем героя спрайтами процедурой движка draw_character (см. nes.inc).
 ; ============================================================================
 
 .segment "CODE"
 
+player_x   = $80        ; экранный X героя (левый верхний угол)
+player_y   = $81        ; экранный Y героя
+anim_frame = $82        ; номер кадра анимации
+
 GameInit:
-    ; спрайт 0: смайлик (тайл 0 из набора спрайтов, спрайтовая палитра 0)
-    lda #147            ; OAM Y = экранный Y - 1
-    sta OAM_BUF+0
-    lda #$00            ; номер спрайтового тайла
-    sta OAM_BUF+1
-    lda #$00            ; палитра 0, без отражений, перед фоном
-    sta OAM_BUF+2
-    lda #120            ; OAM X
-    sta OAM_BUF+3
+    lda #120            ; ставим героя под надписью SPRITE:
+    sta player_x
+    lda #148
+    sta player_y
+    lda #$00
+    sta anim_frame
+    jsr draw_player
     rts
 
 GameUpdate:
-    inc OAM_BUF+3       ; двигаем спрайт вправо на 1 пиксель за кадр
+    inc player_x        ; двигаем героя вправо на 1 пиксель за кадр
+    lda frame_count     ; каждые 8 кадров — следующий кадр анимации
+    lsr a
+    lsr a
+    lsr a
+    sta anim_frame
+    jsr draw_player
+    rts
+
+; Нарисовать героя (персонаж 0) в слотах OAM, начиная с нулевого.
+draw_player:
+    lda #CharCount
+    beq @done           ; в проекте нет персонажей — рисовать нечего
+    lda player_x
+    sta ms_x
+    lda player_y
+    sta ms_y
+    lda #$00
+    sta ms_slot         ; первый слот OAM
+    lda anim_frame
+    sta ms_frame        ; draw_character сам возьмёт кадр по модулю
+    lda #$00            ; персонаж 0 — hero
+    jsr draw_character
+@done:
     rts

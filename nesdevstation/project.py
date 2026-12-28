@@ -7,11 +7,15 @@
     gfx/sprites.json    спрайтовые тайлы 8x8 (таблица шаблонов $1000, до 256 шт.)
     gfx/screen.json     стартовый экран: 30x32 номеров тайлов + палитры 15x16
                         (палитра на каждую область 2x2 тайла)
+    gfx/metatiles.json  метатайлы 16x16 (4 фоновых тайла + палитра)
+    gfx/map.json        карта 16x15 метатайлов
+    gfx/characters.json персонажи: кадры-пиксели, размер, палитра (необязательный)
     src/main.s          код игры (GameInit, GameUpdate)
 
 Тайлы хранятся в человекочитаемом виде: 8 строк по 8 символов
 ('.' — цвет 0, '1'..'3' — цвета 1..3). Палитры — 4 фоновые и 4 спрайтовые
-по 4 цвета (индексы цветов NES 0..63).
+по 4 цвета (индексы цветов NES 0..63). Кадры персонажей при сохранении
+автоматически режутся на спрайтовые тайлы 8x8 (см. characters.py).
 """
 
 from __future__ import annotations
@@ -29,6 +33,16 @@ from .assets import (
     tile_to_rows,
 )
 from .builder import BuildResult, RomAssets, build_rom
+from .characters import (
+    Character,
+    CharacterError,
+    characters_from_json,
+    characters_to_asm,
+    characters_to_json,
+    frame_from_rows,
+    frame_metasprite,
+    sync_tiles,
+)
 
 PROJECT_FORMAT = 1
 SCREEN_COLS = 32
@@ -159,7 +173,46 @@ class Project:
     screen_palettes: list[list[int]] = field(default_factory=lambda: _blank_grid(SCREEN_PAL_ROWS, SCREEN_PAL_COLS))
     metatiles: list[Metatile] = field(default_factory=list)
     map_meta: list[list[int]] = field(default_factory=lambda: _blank_grid(META_ROWS, META_COLS))
+    characters: list[Character] = field(default_factory=list)
+    character_tiles: list[int] = field(default_factory=list)   # пул спрайтовых тайлов персонажей
+    character_meta: list = field(default_factory=list)         # метаспрайты (строятся при синхронизации)
     sources: list[str] = field(default_factory=lambda: ["src/main.s"])
+
+    # ------------------------------------------------------------- персонажи
+    def sync_character_tiles(self) -> None:
+        """Пересобирает спрайтовые тайлы и метаспрайты по кадрам персонажей.
+
+        Тайлы персонажей живут в общем наборе `sprites` (таблица шаблонов $1000),
+        одинаковые клетки 8x8 хранятся один раз, пустые ссылаются на пустой тайл.
+        Бросает ProjectError, если тайлов не хватает или кадры некорректны.
+        """
+        try:
+            sprites, owned, tile_map = sync_tiles(
+                self.sprites, self.character_tiles, self.characters, MAX_TILES)
+        except CharacterError as e:
+            raise ProjectError(str(e)) from None
+        meta = [
+            [frame_metasprite(frame, ch.palette, tile_map) for frame in ch.frames]
+            for ch in self.characters
+        ]
+        self.sprites = sprites
+        self.character_tiles = owned
+        self.character_meta = meta
+
+    def character_tile_use(self) -> dict[int, list[tuple[int, int]]]:
+        """Какие тайлы заняты персонажами: тайл -> [(персонаж, кадр), ...]."""
+        use: dict[int, list[tuple[int, int]]] = {}
+        for ci, frames in enumerate(self.character_meta):
+            for fi, entries in enumerate(frames):
+                for _dy, tile, _attr, _dx in entries:
+                    use.setdefault(tile, [])
+                    if (ci, fi) not in use[tile]:
+                        use[tile].append((ci, fi))
+        return use
+
+    def characters_asm(self) -> str:
+        """Таблицы персонажей для assets.s (CharCount, CharTable, кадры)."""
+        return characters_to_asm(self.characters, self.character_meta, _character_ids(self.characters))
 
     # ------------------------------------------------------------- метатайлы
     def apply_meta_map(self) -> None:
@@ -210,9 +263,18 @@ class Project:
             self.apply_meta_map()
         else:
             self.derive_metas()
+        self.sync_character_tiles()
         files = {"tiles": "gfx/tiles.json", "sprites": "gfx/sprites.json", "screen": "gfx/screen.json"}
         if self.metatiles:
             files.update({"metatiles": "gfx/metatiles.json", "map": "gfx/map.json"})
+        char_path = root / "gfx" / "characters.json"
+        if self.characters:
+            files["characters"] = "gfx/characters.json"
+        else:
+            try:
+                char_path.unlink()
+            except OSError:
+                pass
         _write_json(root / "project.json", {
             "format": PROJECT_FORMAT,
             "name": self.name,
@@ -233,6 +295,8 @@ class Project:
             _write_json(root / "gfx" / "map.json", {
                 "cols": META_COLS, "rows": META_ROWS, "metatiles": self.map_meta,
             })
+        if self.characters:
+            _write_json(char_path, characters_to_json(self.characters, self.character_tiles))
 
     @classmethod
     def load(cls, root) -> "Project":
@@ -272,6 +336,14 @@ class Project:
             proj.apply_meta_map()
         else:
             proj.derive_metas()          # старый проект без карты: раскладываем экран на метатайлы
+        char_path = root / files.get("characters", "gfx/characters.json")
+        if "characters" in files or char_path.is_file():
+            data = _read_json(char_path)
+            try:
+                proj.characters, proj.character_tiles = characters_from_json(data)
+            except ValueError as e:
+                raise ProjectError(f"gfx/characters.json: {e}") from None
+        proj.sync_character_tiles()      # тайлы персонажей всегда соответствуют кадрам
         return proj
 
     # ---------------------------------------------------------------- ассеты
@@ -286,6 +358,7 @@ class Project:
         return nt
 
     def to_assets(self) -> RomAssets:
+        self.sync_character_tiles()
         if len(self.tiles) > MAX_TILES:
             raise ProjectError(f"фоновых тайлов {len(self.tiles)}, а максимум {MAX_TILES}")
         if len(self.sprites) > MAX_TILES:
@@ -297,6 +370,7 @@ class Project:
             bg_chr=bg + bytes(BG_CHR_SIZE - len(bg)),
             spr_chr=spr + bytes(SPR_CHR_SIZE - len(spr)),
             nametable=self.nametable().to_bytes(),
+            characters_asm=self.characters_asm(),
         )
 
 
@@ -328,15 +402,32 @@ STARTER_BRICK = [
     "11111111",
     "11211121",
 ]
-STARTER_SMILEY = [
-    "..1111..",
-    ".111111.",
-    "12211221",
-    "12211221",
-    "11111111",
-    "12111121",
-    "11222211",
-    ".111111.",
+# Стартовый персонаж «hero»: 16x16, два кадра (ноги врозь / ноги вместе).
+# Цвета: 1 — красный (кепка, одежда), 2 — белый (глаза), 3 — жёлтый (лицо, руки);
+# палитра 1 спрайтов: $0F, $16, $30, $28.
+STARTER_HERO_FRAME_0 = [
+    "................",
+    ".....111111.....",
+    "....11111111....",
+    "....11111111....",
+    "....33333333....",
+    "....32233223....",
+    "....33333333....",
+    ".....333333.....",
+    "....11111111....",
+    "...3311111133...",
+    "...3311111133...",
+    "....11111111....",
+    "....111..111....",
+    "....111..111....",
+    "....111..111....",
+    "...1111..1111...",
+]
+STARTER_HERO_FRAME_1 = STARTER_HERO_FRAME_0[:12] + [
+    ".....111111.....",
+    ".....111111.....",
+    "......1111......",
+    ".....111111.....",
 ]
 STARTER_TEXT = [
     (2, "NES-DEV-STATION"),
@@ -350,27 +441,73 @@ STARTER_TEXT = [
 STARTER_MAIN_ASM = """; ============================================================================
 ; NES-Dev-Station — стартовый код игры.
 ; Движок вызывает: GameInit (один раз при старте) и GameUpdate (каждый кадр).
-; OAM_BUF — буфер спрайтов: 64 спрайта по 4 байта: Y-1, номер тайла, атрибуты, X.
+;
+; В проекте есть персонаж «hero» (16x16, 2 кадра). Конструктор сам собирает
+; его таблицы в DATA: CharCount, CharTable, Char_hero_0, Char_hero_1.
+; Рисуем героя спрайтами процедурой движка draw_character (см. nes.inc).
 ; ============================================================================
 
 .segment "CODE"
 
+player_x   = $80        ; экранный X героя (левый верхний угол)
+player_y   = $81        ; экранный Y героя
+anim_frame = $82        ; номер кадра анимации
+
 GameInit:
-    ; спрайт 0: смайлик (тайл 0 из набора спрайтов, спрайтовая палитра 0)
-    lda #147            ; OAM Y = экранный Y - 1
-    sta OAM_BUF+0
-    lda #$00            ; номер спрайтового тайла
-    sta OAM_BUF+1
-    lda #$00            ; палитра 0, без отражений, перед фоном
-    sta OAM_BUF+2
-    lda #120            ; OAM X
-    sta OAM_BUF+3
+    lda #120            ; ставим героя под надписью SPRITE:
+    sta player_x
+    lda #148
+    sta player_y
+    lda #$00
+    sta anim_frame
+    jsr draw_player
     rts
 
 GameUpdate:
-    inc OAM_BUF+3       ; двигаем спрайт вправо на 1 пиксель за кадр
+    inc player_x        ; двигаем героя вправо на 1 пиксель за кадр
+    lda frame_count     ; каждые 8 кадров — следующий кадр анимации
+    lsr a
+    lsr a
+    lsr a
+    sta anim_frame
+    jsr draw_player
+    rts
+
+; Нарисовать героя (персонаж 0) в слотах OAM, начиная с нулевого.
+draw_player:
+    lda #CharCount
+    beq @done           ; в проекте нет персонажей — рисовать нечего
+    lda player_x
+    sta ms_x
+    lda player_y
+    sta ms_y
+    lda #$00
+    sta ms_slot         ; первый слот OAM
+    lda anim_frame
+    sta ms_frame        ; draw_character сам возьмёт кадр по модулю
+    lda #$00            ; персонаж 0 — hero
+    jsr draw_character
+@done:
     rts
 """
+
+
+def _character_ids(characters) -> list[str]:
+    """Уникальные ASCII-идентификаторы персонажей для меток ассемблера."""
+    used: set[str] = set()
+    out: list[str] = []
+    for ch in characters:
+        base = safe_name(ch.name).replace("-", "_")
+        if not base or base[0].isdigit():
+            base = "char_" + base
+        cand = base
+        n = 2
+        while cand in used:
+            cand = f"{base}_{n}"
+            n += 1
+        used.add(cand)
+        out.append(cand)
+    return out
 
 
 def make_starter_project(title: str = "My Game", name: str = "mygame", root=".") -> Project:
@@ -399,6 +536,11 @@ def make_starter_project(title: str = "My Game", name: str = "mygame", root=".")
         for i, ch in enumerate(text):
             screen[row][col + i] = add_rows(FONT[ch])
 
+    hero = Character(
+        name="hero", width=16, height=16, palette=1,
+        frames=[frame_from_rows(STARTER_HERO_FRAME_0, 16, 16),
+                frame_from_rows(STARTER_HERO_FRAME_1, 16, 16)],
+    )
     proj = Project(
         root=Path(root),
         name=name,
@@ -406,11 +548,13 @@ def make_starter_project(title: str = "My Game", name: str = "mygame", root=".")
         palette_bg=[list(p) for p in DEFAULT_BG_PALETTES],
         palette_spr=[list(p) for p in DEFAULT_SPR_PALETTES],
         tiles=tiles,
-        sprites=[tile_from_rows(STARTER_SMILEY)],
+        sprites=[],
         screen_tiles=screen,
         screen_palettes=palettes,
+        characters=[hero],
     )
     proj.derive_metas()                  # карта метатайлов 16x15 для редактора экрана
+    proj.sync_character_tiles()          # герой -> спрайтовые тайлы и метаспрайты
     return proj
 
 

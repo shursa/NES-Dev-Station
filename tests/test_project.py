@@ -31,7 +31,8 @@ class TestProjectFormat(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "demo"
             created = create_starter_project(root, title="Демо", name="demo")
-            for rel in ("project.json", "gfx/tiles.json", "gfx/sprites.json", "gfx/screen.json", "src/main.s"):
+            for rel in ("project.json", "gfx/tiles.json", "gfx/sprites.json", "gfx/screen.json",
+                        "gfx/characters.json", "src/main.s"):
                 self.assertTrue((root / rel).is_file(), rel)
             loaded = Project.load(root)
             self.assertEqual(loaded.title, "Демо")
@@ -42,6 +43,10 @@ class TestProjectFormat(unittest.TestCase):
             self.assertEqual(loaded.screen_palettes, created.screen_palettes)
             self.assertEqual(loaded.palette_bg, created.palette_bg)
             self.assertEqual(loaded.palette_spr, created.palette_spr)
+            self.assertEqual(len(loaded.characters), 1)
+            self.assertEqual(loaded.characters[0].name, "hero")
+            self.assertEqual(loaded.characters[0].frames, created.characters[0].frames)
+            self.assertEqual(loaded.character_meta, created.character_meta)
             # тайлов и спрайтов немного, таблицы шаблонов дополняются нулями до 4 КБ
             assets = loaded.to_assets()
             self.assertEqual(len(assets.bg_chr), 4096)
@@ -66,22 +71,26 @@ class TestProjectFormat(unittest.TestCase):
             self.assertEqual(len(screen["palettes"][0]), 16)
 
     def test_edit_sprite_changes_rom(self):
-        """Меняем пиксели спрайта, сохраняем, собираем — в ROM меняется CHR-тайл."""
+        """Добавляем свой спрайтовый тайл, сохраняем, собираем — в ROM меняется CHR."""
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "demo"
             proj = create_starter_project(root, title="Demo", name="demo")
             res1 = build_project(root, preview=False)
             pix = [[0] * 8 for _ in range(8)]
             pix[0] = [3] * 8
-            proj.sprites[0] = pixels_to_tile(pix)
+            proj.sprites.append(pixels_to_tile(pix))     # новый тайл вне пула персонажей
+            slot = len(proj.sprites) - 1
+            self.assertNotIn(slot, proj.character_tiles)
             proj.save()
+            self.assertEqual(Project.load(root).sprites[slot], pixels_to_tile(pix))
             res2 = build_project(root, preview=False)
             self.assertNotEqual(res1.rom, res2.rom)
             nes = NES(res2.rom)
             nes.run_frames(12)
             # верхняя строка тайла — 8 пикселей цвета 3: обе плоскости, байт 0 = $FF
-            self.assertEqual(list(nes.ppu.chr[0x1000:0x1008]), [0xFF, 0, 0, 0, 0, 0, 0, 0])
-            self.assertEqual(list(nes.ppu.chr[0x1008:0x1010]), [0xFF, 0, 0, 0, 0, 0, 0, 0])
+            off = 0x1000 + slot * 16
+            self.assertEqual(list(nes.ppu.chr[off:off + 8]), [0xFF, 0, 0, 0, 0, 0, 0, 0])
+            self.assertEqual(list(nes.ppu.chr[off + 8:off + 16]), [0xFF, 0, 0, 0, 0, 0, 0, 0])
 
     def test_palette_edit_changes_rom(self):
         """Правка палитр (фон и спрайты) сохраняется и попадает в ROM и на экран."""
@@ -89,21 +98,21 @@ class TestProjectFormat(unittest.TestCase):
             root = Path(td) / "demo"
             proj = create_starter_project(root, title="Demo", name="demo")
             res1 = build_project(root, preview=False)
-            # цвет 2 фоновой палитры 1 (кирпичи) и цвет 1 спрайтовой палитры 0 (смайлик)
+            # цвет 2 фоновой палитры 1 (кирпичи) и цвет 1 спрайтовой палитры 1 (герой)
             proj.palette_bg[1][2] = 0x16
-            proj.palette_spr[0][1] = 0x2A
+            proj.palette_spr[1][1] = 0x2A
             proj.save()
             loaded = Project.load(root)
             self.assertEqual(loaded.palette_bg[1][2], 0x16)
-            self.assertEqual(loaded.palette_spr[0][1], 0x2A)
+            self.assertEqual(loaded.palette_spr[1][1], 0x2A)
             res2 = build_project(root, preview=False)
             self.assertNotEqual(res1.rom, res2.rom)
             nes = NES(res2.rom)
             frame = nes.run_frames(12, render_last=True)
             self.assertEqual(nes.ppu.palette[4 + 2], 0x16)      # BG палитра 1, цвет 2
-            self.assertEqual(nes.ppu.palette[16 + 1], 0x2A)     # SPR палитра 0, цвет 1
+            self.assertEqual(nes.ppu.palette[16 + 4 + 1], 0x2A) # SPR палитра 1, цвет 1
             self.assertIn(0x16, frame)                           # кирпичи перекрашены
-            self.assertIn(0x2A, frame)                           # смайлик перекрашен
+            self.assertIn(0x2A, frame)                           # герой перекрашен
 
     def test_metatiles_map_roundtrip(self):
         """Карта метатайлов 16x15 сохраняется, меняет экран и ROM."""

@@ -8,7 +8,7 @@
 ; Установка выполняется per-user (без прав администратора и UAC).
 
 #define MyAppName "NES-Dev-Station"
-#define MyAppVersion "0.4.1"
+#define MyAppVersion "0.5.0-alpha.1"
 #define MyAppExeName "NES-Dev-Station.exe"
 
 [Setup]
@@ -17,9 +17,9 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher=NES-Dev-Station contributors
-AppPublisherURL=https://github.com/NES-Dev-Station/NES-Dev-Station
-AppSupportURL=https://github.com/NES-Dev-Station/NES-Dev-Station
-AppUpdatesURL=https://github.com/NES-Dev-Station/NES-Dev-Station
+AppPublisherURL=https://github.com/shursa/NES-Dev-Station
+AppSupportURL=https://github.com/shursa/NES-Dev-Station
+AppUpdatesURL=https://github.com/shursa/NES-Dev-Station
 DefaultDirName={localappdata}\Programs\NES-Dev-Station
 DefaultGroupName=NES-Dev-Station
 DisableProgramGroupPage=yes

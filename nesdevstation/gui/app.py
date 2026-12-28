@@ -16,6 +16,7 @@ from ..emulator.nes import (
 from ..png import encode_png
 from ..project import Project, ProjectError, build_project, create_starter_project, safe_name
 from . import theme
+from .character_editor import CharacterEditor
 from .palette_editor import PaletteEditor
 from .screen_editor import ScreenEditor
 from .sprite_editor import SpriteEditor
@@ -115,6 +116,7 @@ class App(tk.Tk):
         self.log_text.configure(bg=t["log_bg"], fg=t["fg"], insertbackground=t["fg"])
         self.play_canvas.configure(bg=t["preview_bg"])
         self.tab_sprite.apply_theme()
+        self.tab_character.apply_theme()
         self.tab_palette.apply_theme()
         self.tab_screen.apply_theme()
 
@@ -151,6 +153,9 @@ class App(tk.Tk):
 
         self.tab_sprite = SpriteEditor(self.notebook, self)
         self.notebook.add(self.tab_sprite, text="  Спрайты  ")
+
+        self.tab_character = CharacterEditor(self.notebook, self)
+        self.notebook.add(self.tab_character, text="  Персонажи  ")
 
         self.tab_palette = PaletteEditor(self.notebook, self)
         self.notebook.add(self.tab_palette, text="  Палитры  ")
@@ -225,6 +230,12 @@ class App(tk.Tk):
                                    "и в эмуляторах Mesen / FCEUX / Nestopia",
                  bg=WELCOME_BG, fg="#7d88bd", font=("Segoe UI", 9)).place(relx=0.5, rely=0.94, anchor="center")
         self.welcome.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+
+    def _on_tab_changed(self, _event=None) -> None:
+        tab = getattr(self, "tab_character", None)
+        if tab is not None and str(self.notebook.select()) == str(tab):
+            tab.on_show()
 
     def _bind_keys(self) -> None:
         self.bind("<Control-s>", lambda e: self.do_save())
@@ -272,6 +283,7 @@ class App(tk.Tk):
         if self.project is None:
             return
         self.tab_sprite.refresh_palette()
+        self.tab_character.refresh_palette()
         self.tab_screen.refresh_colors()
         self.mark_dirty()
 
@@ -280,7 +292,9 @@ class App(tk.Tk):
         if self.project is None:
             return "break"
         current = str(self.notebook.select())
-        for tab, editor in ((self.tab_sprite, self.tab_sprite), (self.tab_screen, self.tab_screen)):
+        for tab, editor in ((self.tab_sprite, self.tab_sprite),
+                            (self.tab_character, self.tab_character),
+                            (self.tab_screen, self.tab_screen)):
             if current == str(tab):
                 if action == "undo":
                     editor.undo()
@@ -304,7 +318,7 @@ class App(tk.Tk):
             return False
         try:
             self.project.save()
-        except OSError as e:
+        except (OSError, ProjectError) as e:
             messagebox.showerror("Ошибка сохранения", str(e), parent=self)
             return False
         self.dirty = False
@@ -334,6 +348,7 @@ class App(tk.Tk):
         self.last_result = None
         self.welcome.place_forget()
         self.tab_sprite.set_project(project)
+        self.tab_character.set_project(project)
         self.tab_palette.set_project(project)
         self.tab_screen.set_project(project)
         self._clear_preview()
@@ -378,7 +393,7 @@ class App(tk.Tk):
             return
         self.dirty = False
         self.open_project(root)
-        self.set_status(f"Проект создан в {root}. Перекрасьте смайлик и нажмите «Играть» (F6)!")
+        self.set_status(f"Проект создан в {root}. Откройте вкладку «Персонажи», нарисуйте героя и нажмите «Играть» (F6)!")
 
     def open_example(self) -> None:
         if not self._confirm_discard():
@@ -391,7 +406,7 @@ class App(tk.Tk):
                 messagebox.showerror("Ошибка", f"Не удалось создать пример:\n{e}", parent=self)
                 return
         if self.open_project(base):
-            self.set_status(f"Пример открыт: {base}. Нажмите «Играть» (F6) — смайлик поедет вправо.")
+            self.set_status(f"Пример открыт: {base}. Нажмите «Играть» (F6) — герой побежит вправо.")
 
     # ======================================================= проект: сборка
     def _clear_preview(self) -> None:

@@ -13,6 +13,7 @@
 ;   BgTilesData     4096 байт  CHR: 256 фоновых тайлов -> PPU $0000
 ;   SpriteTilesData 4096 байт  CHR: 256 спрайтовых тайлов -> PPU $1000
 ;   NametableData   1024 байта nametable -> PPU $2000
+;   CharTable, CharCount, Char_<имя>_<кадр>  персонажи (см. characters_to_asm)
 ; ============================================================================
 
 .include "nes.inc"
@@ -215,6 +216,90 @@ nmi:
 ; ----------------------------------------------------------------------------
 irq:
     rti
+
+; ----------------------------------------------------------------------------
+; draw_metasprite — рисует метаспрайт (кадр персонажа) в буфер OAM_BUF.
+; Вход: ptr_lo/ptr_hi — адрес таблицы кадра: первый байт N — число спрайтов,
+;          далее N записей по 4 байта: dy, tile, attr, dx
+;          (смещения от левого верхнего угла персонажа, тайл, атрибуты, X);
+;        ms_x, ms_y — экранные координаты персонажа (левый верхний угол);
+;        ms_slot — номер первого слота OAM (0..63, каждый спрайт — 4 байта).
+; Выход: спрайты записаны в OAM_BUF. Портит A, X, Y, ptr, ms_count.
+; ----------------------------------------------------------------------------
+draw_metasprite:
+    lda ms_slot
+    asl a
+    asl a
+    tax                 ; X = смещение в OAM_BUF (слот * 4)
+    ldy #$00
+    lda (ptr_lo),y      ; число спрайтов в кадре
+    sta ms_count
+    beq @done
+    iny                 ; Y = 1 — первая запись таблицы (dy)
+@loop:
+    lda (ptr_lo),y      ; dy
+    clc
+    adc ms_y
+    sec
+    sbc #$01            ; OAM хранит Y-1 (спрайт выводится на строке OAM_Y+1)
+    sta OAM_BUF,x
+    inx
+    iny
+    lda (ptr_lo),y      ; tile
+    sta OAM_BUF,x
+    inx
+    iny
+    lda (ptr_lo),y      ; attr: палитра 0..3 (+ $40 — отражение по X, $80 — по Y)
+    sta OAM_BUF,x
+    inx
+    iny
+    lda (ptr_lo),y      ; dx
+    clc
+    adc ms_x
+    sta OAM_BUF,x
+    inx
+    iny
+    dec ms_count
+    bne @loop
+@done:
+    rts
+
+; ----------------------------------------------------------------------------
+; draw_character — рисует кадр персонажа из таблицы CharTable (её генерирует
+; конструктор по вкладке «Персонажи»).
+; Вход: A — номер персонажа (0..CharCount-1);
+;        ms_frame — номер кадра (если кадров меньше — берётся по модулю);
+;        ms_x, ms_y, ms_slot — как у draw_metasprite.
+; Выход: спрайты персонажа записаны в OAM_BUF. Портит A, X, Y, ptr, ms_count.
+; ----------------------------------------------------------------------------
+draw_character:
+    asl a
+    tay
+    lda CharTable,y         ; младший байт адреса описания персонажа
+    sta ptr_lo
+    lda CharTable+1,y       ; старший байт
+    sta ptr_hi
+    ldy #$00
+    lda (ptr_lo),y          ; число кадров у персонажа (всегда >= 1)
+    sta ms_count
+    lda ms_frame
+@wrap:
+    cmp ms_count
+    bcc @frame_ok
+    sec
+    sbc ms_count
+    bcs @wrap
+@frame_ok:
+    asl a
+    tay
+    iny                     ; пропускаем байт «число кадров»
+    lda (ptr_lo),y          ; младший байт адреса таблицы кадра
+    tax
+    iny
+    lda (ptr_lo),y          ; старший байт
+    sta ptr_hi
+    stx ptr_lo
+    jmp draw_metasprite
 
 ; ----------------------------------------------------------------------------
 ; Векторы процессора (сегмент VECTORS: $FFFA-$FFFF).

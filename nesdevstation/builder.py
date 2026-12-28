@@ -45,6 +45,7 @@ class RomAssets:
     bg_chr: bytes = field(default_factory=lambda: bytes(BG_CHR_SIZE))
     spr_chr: bytes = field(default_factory=lambda: bytes(SPR_CHR_SIZE))
     nametable: bytes = field(default_factory=lambda: bytes(NAMETABLE_SIZE))
+    characters_asm: str = ""                          # таблицы персонажей (ассемблерный текст)
 
     def validate(self) -> None:
         for name, data, size in (
@@ -77,6 +78,9 @@ def assets_to_asm(assets: RomAssets) -> str:
     emit("BgTilesData", assets.bg_chr)
     emit("SpriteTilesData", assets.spr_chr)
     emit("NametableData", assets.nametable)
+    if assets.characters_asm:
+        lines.append(assets.characters_asm.rstrip("\n"))
+        lines.append("")
     return "\n".join(lines)
 
 

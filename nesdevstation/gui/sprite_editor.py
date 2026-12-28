@@ -211,6 +211,7 @@ class SpriteEditor(ttk.Frame):
         self._ensure_not_empty()
         self._after_change(full=True)
         self._update_history_buttons()
+        self.app.tab_character.invalidate_undo()
         self.app.mark_dirty()
 
     # ------------------------------------------------------------- данные
@@ -250,6 +251,31 @@ class SpriteEditor(ttk.Frame):
         self._draw_canvas()
         self._rebuild_list()
         self._update_info()
+
+    def reload_after_characters(self) -> None:
+        """Тайлы персонажей изменились — обновить список и сбросить историю отмены.
+
+        История отмены в «Спрайтах» хранит снимок всего набора, поэтому после
+        правок во вкладке «Персонажи» её нужно начать заново.
+        """
+        if self.project is None:
+            return
+        self._undo.clear()
+        self._redo.clear()
+        self._ensure_not_empty()
+        self._after_change(full=True)
+        self._update_history_buttons()
+
+    def _locked(self) -> bool:
+        """Выбран тайл, нарисованный персонажем (правится во вкладке «Персонажи»)."""
+        return (self.project is not None and self.tileset == "spr"
+                and self.index in self.project.character_tiles)
+
+    def _warn_locked(self) -> bool:
+        if not self._locked():
+            return False
+        self.hint_var.set("Этот тайл нарисован персонажем — правьте кадр во вкладке «Персонажи».")
+        return True
 
     def apply_theme(self) -> None:
         """Перекрасить tk-холсты под текущую тему (ttk-стили обновляет App)."""
@@ -293,7 +319,10 @@ class SpriteEditor(ttk.Frame):
     def _update_info(self) -> None:
         tgt = self._target()
         name = "Спрайты" if self.tileset == "spr" else "Фон"
-        self.info_var.set(f"{name}: тайл {self.index} (всего {len(tgt)}, максимум {MAX_TILES})")
+        text = f"{name}: тайл {self.index} (всего {len(tgt)}, максимум {MAX_TILES})"
+        if self._locked():
+            text += " · тайл персонажа (не редактируется здесь)"
+        self.info_var.set(text)
 
     def _update_swatches(self) -> None:
         pal = self._palette()
@@ -430,7 +459,7 @@ class SpriteEditor(ttk.Frame):
             self._paint(e, erase)
 
     def _paint(self, e, erase: bool) -> None:
-        if self.project is None:
+        if self.project is None or self._warn_locked():
             return
         pos = self._cell_at(e)
         if pos is None:
@@ -449,7 +478,7 @@ class SpriteEditor(ttk.Frame):
             self._stroke_pushed = False
 
     def _fill(self, e, c: int) -> None:
-        if self.project is None:
+        if self.project is None or self._warn_locked():
             return
         pos = self._cell_at(e)
         if pos is None:
@@ -486,6 +515,7 @@ class SpriteEditor(ttk.Frame):
     def _commit(self) -> None:
         self._target()[self.index] = pixels_to_tile(self.pixels)
         self._update_thumb(self.index)
+        self.app.tab_character.invalidate_undo()
         self.app.mark_dirty()
 
     # ------------------------------------------------------------- кнопки
@@ -502,6 +532,7 @@ class SpriteEditor(ttk.Frame):
         tgt.append(data)
         self.index = len(tgt) - 1
         self._after_change(full=True)
+        self.app.tab_character.invalidate_undo()
         self.app.mark_dirty()
         return True
 
@@ -514,7 +545,7 @@ class SpriteEditor(ttk.Frame):
             self._add_new(self._target()[self.index])
 
     def _clear_tile(self) -> None:
-        if self.project is None:
+        if self.project is None or self._warn_locked():
             return
         if all(v == 0 for row in self.pixels for v in row):
             return
@@ -524,7 +555,7 @@ class SpriteEditor(ttk.Frame):
         self._commit()
 
     def _flip(self, axis: str) -> None:
-        if self.project is None:
+        if self.project is None or self._warn_locked():
             return
         self._record()
         if axis == "x":

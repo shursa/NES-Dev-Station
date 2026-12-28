@@ -62,7 +62,8 @@
   "sprites": "gfx/sprites.json",
   "screen": "gfx/screen.json",
   "metatiles": "gfx/metatiles.json",
-  "map": "gfx/map.json"
+  "map": "gfx/map.json",
+  "characters": "gfx/characters.json"
  },
  "sources": [
   "src/main.s"

@@ -81,15 +81,25 @@ class TestHelloRom(unittest.TestCase):
         counts = {c: frame.count(c) for c in set(frame)}
         self.assertGreater(counts.get(0x30, 0), 1000)            # белые пиксели текста
         self.assertGreater(counts.get(0x27, 0), 800)             # оранжевые кирпичи
-        self.assertEqual(set(counts), {0x02, 0x30, 0x27, 0x0F, 0x28})  # + жёлтый смайлик
-        # спрайт виден и находится под надписью SPRITE:
+        # + герой (палитра 1): красный $16, белый $30, жёлтый $28
+        self.assertEqual(set(counts), {0x02, 0x30, 0x27, 0x0F, 0x28, 0x16})
+        # герой 16×16 виден и находится под надписью SPRITE: жёлтые лицо и руки
         bb = bbox_of_color(frame, 0x28)
         self.assertIsNotNone(bb)
-        x0, y0, x1, y1 = bb
-        self.assertGreaterEqual(x0, 110)
-        self.assertLessEqual(x1, 150)
-        self.assertGreater(y0, 144)
-        self.assertLess(y1, 168)
+        self.assertEqual(bb, (126, 152, 135, 158))
+        # красная кепка/одежда и ботинки: весь герой 149..163 по Y
+        red = bbox_of_color(frame, 0x16)
+        self.assertEqual(red, (126, 149, 135, 163))
+
+    def test_hero_drawn_as_2x2_metasprite(self):
+        nes = NES(self.rom)
+        nes.run_frames(12)
+        oam = nes.ppu.oam
+        self.assertEqual(list(oam[:16]), [147, 0, 1, 123,
+                                          147, 1, 1, 131,
+                                          155, 2, 1, 123,
+                                          155, 3, 1, 131])
+        self.assertEqual(oam[16], 0xFE)                 # остальные спрайты спрятаны
 
     def test_sprite_moves_and_background_static(self):
         nes1 = NES(self.rom)
@@ -100,8 +110,12 @@ class TestHelloRom(unittest.TestCase):
         b2 = bbox_of_color(f2, 0x28)
         self.assertEqual(b2[0] - b1[0], 6)      # +1 пиксель за кадр
         self.assertEqual(b2[1], b1[1])
+        # заодно сменился кадр анимации: ноги — другие тайлы (4,5 вместо 2,3)
+        self.assertEqual(list(nes1.ppu.oam[1:16:4]), [0, 1, 2, 3])
+        self.assertEqual(list(nes2.ppu.oam[1:16:4]), [0, 1, 4, 5])
         # фон не изменился: вне полосы, где ездит спрайт, кадры совпадают
-        y_lo, y_hi = b1[1] - 1, b1[3] + 1
+        r1 = bbox_of_color(f1, 0x16)
+        y_lo, y_hi = min(r1[1], b1[1]) - 1, max(r1[3], b1[3]) + 1
         for y in range(240):
             if y_lo <= y <= y_hi:
                 continue
@@ -118,9 +132,10 @@ class TestHelloRom(unittest.TestCase):
         self.assertEqual(nes.ppu.palette[0], 0x02)
         self.assertEqual(nes.ppu.palette[1], 0x16)
         self.assertEqual(nes.ppu.palette[3], 0x30)
-        # все спрайты, кроме нулевого, спрятаны (Y = $FE)
-        self.assertEqual(nes.ppu.oam[4], 0xFE)
+        # герой занимает 4 спрайта, остальные 60 спрятаны (Y = $FE)
         self.assertEqual(nes.ppu.oam[0], 147)
+        self.assertEqual(nes.ppu.oam[16], 0xFE)
+        self.assertEqual(nes.ppu.oam[63 * 4], 0xFE)
 
     def test_rendering_params(self):
         nes = NES(self.rom)

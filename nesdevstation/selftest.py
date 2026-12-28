@@ -32,7 +32,7 @@ def run_selftest(out_dir=None) -> tuple[bool, str]:
 
         f1 = NES(res.rom).run_frames(12)
         yellow = [i for i, c in enumerate(f1) if c == 0x28]
-        assert yellow, "спрайт-смайлик не найден на экране"
+        assert yellow, "персонаж не найден на экране"
         x1 = min(i % 256 for i in yellow)
         white = sum(1 for c in f1 if c == 0x30)
         assert white > 1000, "текст не отрисован"
